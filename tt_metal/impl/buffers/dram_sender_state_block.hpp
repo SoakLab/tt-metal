@@ -24,8 +24,11 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "hostdevcommon/tt_packed.h"
+
 namespace tt::tt_metal {
 
+TT_PACK_BEGIN
 struct DramSenderStateBlock {
     // ----- Fields the kernel loads into its RemoteSenderCBInterface (24 B) -----
     uint32_t config_ptr;              // -> the config block below (is_sender .. fifo_size_per_receiver)
@@ -50,7 +53,8 @@ struct DramSenderStateBlock {
     // not stamped into L1. So is this sender's bank-local slab base, which rides every layout slot
     // of its request page. Nothing carries a set-wide receiver maximum any more -- an entry names
     // its layout slot by byte offset. See tensor_prefetcher_request.hpp.)
-} __attribute__((packed));
+} TT_PACKED;
+TT_PACK_END
 
 static_assert(sizeof(DramSenderStateBlock) == 10 * sizeof(uint32_t), "DramSenderStateBlock layout drift");
 static_assert(

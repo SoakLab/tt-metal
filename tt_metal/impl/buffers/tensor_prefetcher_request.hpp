@@ -60,6 +60,8 @@
 
 #include <cstdint>
 
+#include "hostdevcommon/tt_packed.h"
+
 namespace tt::tt_metal {
 
 // Fixed usable payload size of one request page, in bytes. Both the host (layout/entry
@@ -90,6 +92,7 @@ inline constexpr uint32_t kDrainTargetPipeBit = 1;
 // that produce identical layouts share a single table entry (deduplicated per page).
 //
 // Invariant: rows_per_sub > 1 implies M == 1 (the kernel cannot row-stride DMA).
+TT_PACK_BEGIN
 struct TensorPrefetcherTensorLayout {
     uint32_t num_sub = 0;              // sub-bands per ring-block
     uint32_t M = 0;                    // N-chunks per sub-band (divides num_receivers)
@@ -123,7 +126,7 @@ struct TensorPrefetcherTensorLayout {
     // therefore excluded from layout dedup by construction — dedup compares the template geometry,
     // where this is always 0.
     uint32_t recv_index_base = 0;
-} __attribute__((packed));
+} TT_PACKED;
 
 // Delivery transport for a request, carried in the page header. Per-request rather than per-tensor
 // because a page names exactly one target (target_state_addr), so every tensor in it is delivered
@@ -142,7 +145,7 @@ struct TensorPrefetcherEntry {
     // Byte offset from the page start of this tensor's TensorPrefetcherTensorLayout; its
     // per-receiver rotation table follows the struct.
     uint32_t layout_offset = 0;
-} __attribute__((packed));
+} TT_PACKED;
 
 // One-byte command id at the front of every request page.
 enum TensorPrefetcherCmdId : uint8_t {
@@ -154,7 +157,7 @@ enum TensorPrefetcherCmdId : uint8_t {
 
 struct TensorPrefetcherBaseCmd {
     TensorPrefetcherCmdId cmd_id;  // 1 byte
-} __attribute__((packed));
+} TT_PACKED;
 
 // PREFETCH payload. Field order and widths keep every field naturally aligned past the one-byte
 // base (u16 at offsets 2 and 4, u32 at offset 8, mirroring the pad fields in cq_commands.hpp
@@ -181,14 +184,14 @@ struct TensorPrefetcherPrefetchCmd {
     // config page for TENSOR_PREFETCHER_TRANSPORT_PREFETCHER_PIPE. One address per request, so all
     // tensors in a request target the same object.
     uint32_t target_state_addr;
-} __attribute__((packed));
+} TT_PACKED;
 
 // WAIT_CQ payload.
 struct TensorPrefetcherWaitCqCmd {
     uint8_t cq_index;  // which per-core CQ signal slot to wait on (0/1)
     uint16_t pad1;
     uint32_t cq_wait_value;  // wait until slot >= this value (wrap-safe int32 compare)
-} __attribute__((packed));
+} TT_PACKED;
 
 // DRAIN payload. A request returns without waiting for its receivers, so an earlier target's
 // receivers may still be acking into this sender's L1 after it has moved on to another target. The
@@ -198,7 +201,7 @@ struct TensorPrefetcherWaitCqCmd {
 struct TensorPrefetcherDrainCmd {
     uint8_t pad0;
     uint16_t num_targets;
-} __attribute__((packed));
+} TT_PACKED;
 
 // Header at the start of each request page: command id + per-command payload union.
 struct TensorPrefetcherRequestHeader {
@@ -207,8 +210,9 @@ struct TensorPrefetcherRequestHeader {
         TensorPrefetcherPrefetchCmd prefetch;
         TensorPrefetcherWaitCqCmd wait_cq;
         TensorPrefetcherDrainCmd drain;
-    } __attribute__((packed));
-} __attribute__((packed));
+    } TT_PACKED;
+} TT_PACKED;
+TT_PACK_END
 
 // The host fills this header and the kernel parses it field-by-field, so its layout is a
 // host↔kernel wire contract. Pin the size (and pack the struct above) so a difference in
