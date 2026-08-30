@@ -938,7 +938,11 @@ bool JitBuildState::need_link(const string& out_dir) const {
 }
 
 void JitBuildState::link(const string& out_dir, const JitBuildSettings* settings, const string& link_objs) const {
-    string cmd{"cd " + out_dir + " && " + env_.gpp_};
+    // The link line proper, without the "cd <out_dir> && " shell prefix: on Linux it is run
+    // through the shell with that prefix, on Windows it is tokenized and spawned shell-free
+    // with out_dir as the child's cwd. Neither path quotes spaces in paths, identically.
+    string link_cmd{env_.gpp_};
+    string& cmd = link_cmd;
     string lflags = this->lflags_;
     if (env_.get_rtoptions().get_build_map_enabled()) {
         lflags += "-Wl,-Map=" + out_dir + this->target_name_ + ".map ";
@@ -967,14 +971,22 @@ void JitBuildState::link(const string& out_dir, const JitBuildSettings* settings
     std::string elf_name = out_dir + this->target_name_ + ".elf";
     jit_build::utils::FileRenamer elf_file(elf_name);
     cmd += "-o " + elf_file.path();
+    const string shell_cmd = "cd " + out_dir + " && " + link_cmd;
     if (env_.get_rtoptions().get_log_kernels_compilation_commands()) {
-        log_info(tt::LogBuildKernels, "    g++ link cmd: {}", cmd);
+        log_info(tt::LogBuildKernels, "    g++ link cmd: {}", shell_cmd);
     }
     jit_build::utils::FileRenamer log_file(elf_name + ".log");
     fs::remove(log_file.path());
+#ifdef _WIN32
+    // No shell: split the line on whitespace (exactly as faithful as the unquoted shell path)
+    // and spawn g++ directly with out_dir as its cwd.
+    bool result = tt::jit_build::utils::exec_command(
+        tt::jit_build::utils::tokenize_flags(link_cmd), out_dir, log_file.path());
+#else
     bool result =
-        tt::jit_build::utils::run_command(cmd, log_file.path(), env_.get_rtoptions().get_dump_build_commands());
-    report_result(this->target_name_, "link", cmd, log_file.path(), result);
+        tt::jit_build::utils::run_command(shell_cmd, log_file.path(), env_.get_rtoptions().get_dump_build_commands());
+#endif
+    report_result(this->target_name_, "link", shell_cmd, log_file.path(), result);
     jit_build::utils::FileRenamer dephash_file(elf_name + ".dephash");
     std::ofstream hash_file(dephash_file.path());
     jit_build::write_dependency_hashes({{elf_name, std::move(link_deps)}}, out_dir, elf_name, hash_file);
@@ -1026,9 +1038,16 @@ void JitBuildState::extract_zone_src_locations(const std::string& out_dir) const
             tt::jit_build::utils::create_file(tt::tt_metal::NEW_PROFILER_ZONE_SRC_LOCATIONS_LOG);
         }
 
+#ifdef _WIN32
+        // No shell grep: scan the compile logs in-process. The zone-location parser only keys
+        // on the "#pragma message:" payload, so the grep-style "<path>:" prefix is cosmetic.
+        tt::jit_build::utils::grep_lines_to_file(
+            out_dir, ".o.log", "KERNEL_PROFILER", tt::tt_metal::NEW_PROFILER_ZONE_SRC_LOCATIONS_LOG);
+#else
         auto cmd = fmt::format("grep KERNEL_PROFILER {}*.o.log", out_dir);
         tt::jit_build::utils::run_command(
             cmd, tt::tt_metal::NEW_PROFILER_ZONE_SRC_LOCATIONS_LOG, env_.get_rtoptions().get_dump_build_commands());
+#endif
     }
 }
 
