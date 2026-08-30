@@ -308,7 +308,9 @@ void MeshGraph::initialize_from_mgd(
     const MeshGraphDescriptor& mgd, std::optional<FabricConfig> fabric_config, bool is_ubb_galaxy) {
     // Intentionally leaked: a control plane (and thus a MeshGraph) can be constructed from the atexit
     // teardown path, after a plain function-local static's destructor has already run.
-    static const auto& proto_arch_to_arch = *new std::unordered_map<const proto::Architecture, tt::ARCH>{
+    // Key must not be const-qualified: std::hash<const T> has no specialization (MSVC rejects;
+    // libstdc++ happened to accept). Identical behavior.
+    static const auto& proto_arch_to_arch = *new std::unordered_map<proto::Architecture, tt::ARCH>{
         {proto::Architecture::WORMHOLE_B0, tt::ARCH::WORMHOLE_B0},
         {proto::Architecture::BLACKHOLE, tt::ARCH::BLACKHOLE},
         {proto::Architecture::QUASAR, tt::ARCH::QUASAR},

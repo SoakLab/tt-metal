@@ -29,6 +29,13 @@
 // NOLINTBEGIN(misc-unused-parameters)
 namespace tt::tt_fabric {
 
+// The whole header-declaration region sits in one packing scope. On GCC/Clang the TT_PACK_*
+// macros are empty, so host and device layouts are exactly what they always were; on MSVC the
+// pragma-pack(1) region reproduces those layouts, including the Itanium-ABI reuse of base-class
+// tail padding (MSVC never reuses it for an unpacked base). The size static_asserts throughout
+// pin the layouts on every compiler.
+TT_PACK_BEGIN
+
 // Helper for dependent static_assert that always evaluates to false
 template <class>
 inline constexpr bool always_false_v = false;
@@ -252,7 +259,7 @@ struct NocUnicastScatterCommandHeader {
 };
 // Currently limited to 2 chunks followed by a semaphore increment
 #define NOC_SCATTER_WRITE_ATOMIC_INC_FUSED_WRITE_CHUNKS 2
-struct NocUnicastScatterAtomicIncFusedCommandHeader {
+struct TT_ALIGNED(8) NocUnicastScatterAtomicIncFusedCommandHeader {
     uint64_t noc_address[NOC_SCATTER_WRITE_ATOMIC_INC_FUSED_WRITE_CHUNKS];
     uint64_t semaphore_noc_address;
     uint16_t chunk_size[NOC_SCATTER_WRITE_ATOMIC_INC_FUSED_WRITE_CHUNKS - 1];  // last chunk size is implicit
@@ -283,11 +290,11 @@ struct NocUnicastScatterAtomicIncFusedCommandHeader {
         }
     }
 };
-struct NocUnicastInlineWriteCommandHeader {
+struct TT_ALIGNED(8) NocUnicastInlineWriteCommandHeader {
     uint64_t noc_address;
     uint32_t value;
 };
-struct NocUnicastAtomicIncCommandHeader {
+struct TT_ALIGNED(8) NocUnicastAtomicIncCommandHeader {
     NocUnicastAtomicIncCommandHeader(uint64_t noc_address, uint32_t val, bool flush = true) :
         noc_address(noc_address), val(val), flush(flush) {}
 
@@ -295,7 +302,7 @@ struct NocUnicastAtomicIncCommandHeader {
     uint32_t val;
     bool flush;
 };
-struct NocUnicastAtomicIncFusedCommandHeader {
+struct TT_ALIGNED(8) NocUnicastAtomicIncFusedCommandHeader {
     NocUnicastAtomicIncFusedCommandHeader(
         uint64_t noc_address, uint64_t semaphore_noc_address, uint32_t val, bool flush = true) :
         noc_address(noc_address), semaphore_noc_address(semaphore_noc_address), val(val), flush(flush) {}
@@ -1231,7 +1238,8 @@ static_assert(sizeof(LowLatencyMeshRoutingFields) == sizeof(uint32_t));
 
 // Primary template for 2D routing headers with variable route buffer size
 template <int RouteBufferSize = FabricHeaderConfig::MESH_ROUTE_BUFFER_SIZE>
-struct HybridMeshPacketHeaderT : PacketHeaderBase<HybridMeshPacketHeaderT<RouteBufferSize>> {
+struct TT_PACKED_ALIGNED(16) HybridMeshPacketHeaderT
+    : PacketHeaderBase<HybridMeshPacketHeaderT<RouteBufferSize>> {
     LowLatencyMeshRoutingFields routing_fields;
     uint8_t route_buffer[RouteBufferSize];
     union {
@@ -1274,7 +1282,7 @@ struct HybridMeshPacketHeaderT : PacketHeaderBase<HybridMeshPacketHeaderT<RouteB
 #endif
     }
 
-} __attribute__((packed, aligned(16)));
+};
 
 // Validate expected sizes for max-capacity tiers only (one per header size)
 // Base size = 60 B (command_fields:40 + payload_size:2 + noc_send_type:1 + src_ch_id:1 +
@@ -1297,14 +1305,14 @@ struct get_max_num_hops<HybridMeshPacketHeaderT<RouteBufferSize>> {
 using HybridMeshPacketHeader = HybridMeshPacketHeaderT<>;
 static_assert(sizeof(HybridMeshPacketHeader) <= 128, "Configured 2D packet header exceeds the 128B allocation");
 
-struct UDMHybridMeshPacketHeader : public HybridMeshPacketHeader {
+struct TT_PACKED_ALIGNED(16) UDMHybridMeshPacketHeader : public HybridMeshPacketHeader {
     UDMControlFields udm_control;
 
     // Override to return correct size for UDMHybridMeshPacketHeader
     size_t get_payload_size_including_header() volatile const {
         return get_payload_size_excluding_header() + sizeof(UDMHybridMeshPacketHeader);
     }
-} __attribute__((packed, aligned(16)));
+};
 static_assert(
     sizeof(UDMHybridMeshPacketHeader) == sizeof(HybridMeshPacketHeader) + sizeof(UDMControlFields),
     "UDMHybridMeshPacketHeader size must equal base + UDMControlFields");
@@ -1396,6 +1404,8 @@ static_assert(false, "non supported ROUTING_MODE: " TOSTRING(ROUTING_MODE));
 #endif  // UDM_MODE
 
 #endif  // ROUTING_MODE
+
+TT_PACK_END
 
 }  // namespace tt::tt_fabric
 
