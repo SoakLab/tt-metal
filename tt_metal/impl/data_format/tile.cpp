@@ -34,7 +34,8 @@ constexpr std::array<std::array<std::array<uint32_t, 2>, 2>, 12> TILE_FACE_HW_CH
      {{{1, 16}, {1, 16}}}}};
 
 std::array<uint32_t, 2> get_default_face_shape(std::array<uint32_t, 2> tile_shape) {
-    const auto* it =
+    // std::array iterators are not raw pointers on every standard library (MSVC), so no `auto*`.
+    const auto it =
         std::find_if(TILE_FACE_HW_CHOICES.begin(), TILE_FACE_HW_CHOICES.end(), [tile_shape](const auto& pair) {
             return pair[0] == tile_shape;
         });

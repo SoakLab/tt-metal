@@ -6,6 +6,7 @@
 
 #include <cstdint>
 
+#include "hostdevcommon/tt_packed.h"
 #include "perf_counters/types.h"
 
 // Global so the host profiler can keep reflecting the enumerator names unqualified.
@@ -24,11 +25,11 @@ union PerfCounter {
         // NEO the record came from: DM0 on Quasar reads all four; always 0 on tt-1xx.
         std::uint32_t neo : 4;
         std::uint32_t unused : 12;
-    } __attribute__((packed));
+    } TT_PACKED;
     struct {
         std::uint64_t raw_data_1;
         std::uint64_t raw_data_2;
-    } __attribute__((packed));
+    } TT_PACKED;
     // The device constructors fill this view: one plain store per word instead of bit-field inserts.
     struct {
         std::uint32_t value_word;
@@ -36,7 +37,7 @@ union PerfCounter {
         std::uint32_t type_word;
         // NOLINTNEXTLINE(modernize-use-default-member-init): a union view, the constructors write every word
         std::uint32_t pad_word;
-    } __attribute__((packed));
+    } TT_PACKED;
 
     static constexpr std::uint32_t NEO_SHIFT = 16;
 

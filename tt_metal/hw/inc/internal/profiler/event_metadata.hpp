@@ -6,6 +6,8 @@
 
 #include <cstdint>
 #include <cstring>  // for std::memcpy
+
+#include "hostdevcommon/tt_packed.h"
 #include <variant>  // Added include
 #include <limits>
 #include <algorithm>
@@ -79,9 +81,12 @@ struct alignas(uint64_t) KernelProfilerNocEventMetadata {
         int8_t mcast_end_dst_y;
         NocType noc_type : 4;
         NocVirtualChannel noc_vc : 4;
+        // posted/reserved share payload_chunks' uint16_t storage unit: the same bits 60-63 GCC assigns
+        // a trailing uint8_t bitfield, but MSVC only packs bitfields of one declared type together and
+        // would otherwise start a new byte (making the event 10 bytes instead of 8).
         uint16_t payload_chunks : PAYLOAD_CHUNKS_BITS;
-        uint8_t posted : 1;
-        uint8_t reserved : 3;
+        uint16_t posted : 1;
+        uint16_t reserved : 3;
 
         void setAttributes(uint32_t num_bytes, bool p) {
             uint32_t bytes_rounded_up = (num_bytes + PAYLOAD_CHUNK_SIZE - 1) / PAYLOAD_CHUNK_SIZE;
@@ -143,21 +148,28 @@ struct alignas(uint64_t) KernelProfilerNocEventMetadata {
     };
 
     // Represents fabric routing metadata that follows a FabricNoCEvent.
+    TT_PACK_BEGIN
     struct FabricRoutingFields1D {
         NocEventType noc_xfer_type;
         uint32_t routing_fields_value;
-    } __attribute__((packed));
+    } TT_PACKED;
+    TT_PACK_END
 
+    TT_PACK_BEGIN
     struct FabricRoutingMetadataUnavailable2D {
         NocEventType noc_xfer_type;
         uint8_t reserved[7];
-    } __attribute__((packed));
+    } TT_PACKED;
+    TT_PACK_END
     static_assert(sizeof(FabricRoutingMetadataUnavailable2D) == sizeof(uint64_t));
 
     struct RawEvent {
         NocEventType noc_xfer_type;
-        uint64_t remaining_data : 56;
-    } __attribute__((packed));
+        // Plain bytes instead of the former `uint64_t remaining_data : 56` packed bitfield:
+        // identical 8-byte layout on GCC, and portable to MSVC (whose bitfield allocation
+        // cannot merge a unit across a preceding char). Never read by name anywhere.
+        uint8_t remaining_data[7];
+    };
 
     // Union to hold either local or fabric event data
     union EventData {
