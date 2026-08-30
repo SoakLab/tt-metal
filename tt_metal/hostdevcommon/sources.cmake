@@ -11,6 +11,7 @@ set(HOSTDEVCOMMON_JIT_API_HEADERS
     api/hostdevcommon/uva.h
     api/hostdevcommon/uva_frame.h
     api/hostdevcommon/uva_layout.h
+    api/hostdevcommon/tt_packed.h
 )
 
 # streaming_profiler_common.h is deliberately absent: it includes hostdev/profiler_common.h, which is only on
