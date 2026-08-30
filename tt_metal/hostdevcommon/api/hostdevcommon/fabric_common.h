@@ -10,6 +10,7 @@
 #include <type_traits>
 
 #include "hostdevcommon/fabric_telemetry_msgs.h"
+#include "hostdevcommon/tt_packed.h"
 
 namespace tt::tt_fabric {
 
@@ -66,7 +67,8 @@ enum class compressed_routing_values : std::uint8_t {
 
 // First-hop direction table packed at three bits per destination.
 template <std::uint32_t ArraySize>
-struct __attribute__((packed)) direction_table_t {
+TT_PACK_BEGIN
+struct TT_PACKED direction_table_t {
     static constexpr std::uint32_t BITS_PER_COMPRESSED_ENTRY = 3;
     static constexpr std::uint8_t COMPRESSED_ENTRY_MASK = 0x7;                // 3-bit mask (2^3 - 1)
     static constexpr std::uint32_t BITS_PER_BYTE = sizeof(std::uint8_t) * 8;  // 8 bits in a byte
@@ -90,6 +92,7 @@ struct __attribute__((packed)) direction_table_t {
     inline std::uint8_t get_original_direction(std::uint16_t index) const;
 #endif
 };
+TT_PACK_END
 
 // ============================================================================
 // Dynamic Packet Header Configuration
@@ -828,7 +831,8 @@ static const uint16_t SINGLE_ROUTE_SIZE_1D = 16;  // 4 words for 64 hops: base +
 // 1D routing-path table. `dim` remains for existing call sites but is constrained to 1; 2D uses
 // route_table_2d_t.
 template <uint8_t dim, bool compressed>
-struct __attribute__((packed)) intra_mesh_routing_path_t {
+TT_PACK_BEGIN
+struct TT_PACKED intra_mesh_routing_path_t {
     static_assert(dim == 1, "intra_mesh_routing_path_t is 1D only; 2D uses route_table_2d_t");
 
     // Compressed 1D needs no table at all: the hop count the caller passes *is* the compressed form,
@@ -856,7 +860,9 @@ struct __attribute__((packed)) intra_mesh_routing_path_t {
         uint16_t dst_chip_id, volatile uint8_t* out_route_buffer, bool prepend_one_hop = false) const;
 #endif
 };
+TT_PACK_END
 
+TT_PACK_BEGIN
 struct fabric_connection_info_t {
     uint32_t edm_buffer_base_addr;
     uint32_t edm_connection_handshake_addr;
@@ -868,7 +874,8 @@ struct fabric_connection_info_t {
     uint8_t edm_noc_y;
     uint8_t num_buffers_per_channel;
     uint16_t worker_free_slots_stream_id;
-} __attribute__((packed));
+} TT_PACKED;
+TT_PACK_END
 
 static_assert(sizeof(fabric_connection_info_t) == 24, "Struct size mismatch!");
 // NOTE: This assertion can be removed once "non device-init fabric"
@@ -925,10 +932,12 @@ struct RouterStateManager {
 //   y_vectors: row dst_y at byte offset dst_y * ceil(Y/4), region [0, Y*ceil(Y/4))
 //   x_vectors: row dst_x at byte offset dst_x * ceil(X/4), region [Y*ceil(Y/4), Y*ceil(Y/4) + X*ceil(X/4))
 // mcast_trees stores this chip's Y tree followed by its X tree.
-struct __attribute__((packed)) route_table_2d_t {
+TT_PACK_BEGIN
+struct TT_PACKED route_table_2d_t {
     std::uint8_t action_vectors[Routing2DCodec::ACTION_VECTOR_CAPACITY_BYTES];
     std::uint8_t mcast_trees[Routing2DCodec::MCAST_TREE_CAPACITY_BYTES];
 };
+TT_PACK_END
 static_assert(
     sizeof(route_table_2d_t) == Routing2DCodec::ROUTE_TABLE_CAPACITY_BYTES,
     "2D route table must match its L1 capacity");
@@ -984,7 +993,11 @@ static_assert(
     sizeof(intra_mesh_routing_path_t<1, false>) == 1024,
     "1D uncompressed routing path must be 1024 bytes (64 entries x 16 bytes per route)");
 
+#ifndef _MSC_VER
+// MSVC has no zero-size types (sizeof yields 1 there); this type is not part of any
+// host/device-shared layout, so the exact-zero check is a GCC/Clang-only invariant.
 static_assert(sizeof(intra_mesh_routing_path_t<1, true>) == 0, "1D compressed routing path must be 0 bytes");
+#endif
 
 // Verify total struct size
 static_assert(
