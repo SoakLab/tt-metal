@@ -301,8 +301,11 @@ Tensor where(
         value_false);
 }
 
+// The constraint is spelled exactly as in ternary.hpp: MSVC treats a token-wise different (if
+// equivalent) requires-clause as declaring a separate template, so the explicit instantiations
+// below would not provide the header's ttnn::where<T>.
 template <typename T>
-    requires std::same_as<T, std::int32_t> || std::same_as<T, std::uint32_t>
+    requires std::same_as<T, int32_t> || std::same_as<T, uint32_t>
 Tensor where(
     const Tensor& predicate,
     const T& value_true,
