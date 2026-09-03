@@ -62,7 +62,7 @@ struct tensor_slice_command_arg_field<cmd::CclCommandArgCode::SET_FULL_TENSOR_SL
             to_4d_shape(s.tensor_slice_shape),
             to_4d_offset(s.tensor_slice_offset),
             to_4d_offset(s.worker_slice_offset),
-            get_volume(s.worker_slice_shape)};
+            static_cast<uint32_t>(get_volume(s.worker_slice_shape))};
     };
 };
 
@@ -122,7 +122,7 @@ void generate_ccl_slice_sequence_commands_impl(
                 to_4d_shape(slice.tensor_slice_shape),
                 to_4d_offset(slice.tensor_slice_offset),
                 to_4d_offset(slice.worker_slice_offset),
-                get_volume(slice.worker_slice_shape)};
+                static_cast<uint32_t>(get_volume(slice.worker_slice_shape))};
             const auto num_words_for_args = ttnn::ccl::cmd::CclCommandArg<
                 ttnn::ccl::cmd::CclCommandArgCode::SET_FULL_TENSOR_SLICE_SPEC_IN_PAGES>::size_in_words();
             log_trace(tt::LogOp, "Emitting {} args for full tensor slice command", num_words_for_args);
@@ -684,7 +684,7 @@ static void generate_ccl_command_stream_to_kernel_args(
             static_cast<uint32_t>(ttnn::ccl::cmd::CclCommandHeader::to_uint32(ttnn::ccl::cmd::CclCommandHeader{
                 command.command_code,
                 command.fabric_transfer_args,
-                num_ccl_command_args_added,
+                static_cast<uint8_t>(num_ccl_command_args_added),
             }));
         TT_FATAL(
             ttnn::ccl::cmd::CclCommandHeader::from_uint32(rt_args_out[command_header_rt_arg_index]).code !=
