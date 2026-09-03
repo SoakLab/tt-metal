@@ -6,6 +6,8 @@
 
 #include <cstdint>
 
+#include "hostdevcommon/tt_compiler.h"
+
 namespace ttnn::operations::transformer::sdpa::ring_joint {
 
 // Shared host/device contract. All extents are tiles. Source IDs are tensor ranks,
@@ -56,7 +58,7 @@ struct PackedKVGroupPlan {
     constexpr uint32_t head_stream_tiles() const { return head_tiles() * source_count; }
     constexpr uint32_t row_tiles() const { return source_count * region_tiles; }
     constexpr uint32_t tile_count() const {
-        return head_stream_tiles() + static_cast<uint32_t>(__builtin_popcount(newest_rows)) * row_tiles();
+        return head_stream_tiles() + static_cast<uint32_t>(tt::compiler::popcount32(newest_rows)) * row_tiles();
     }
     // The k-th appended row.
     constexpr uint32_t newest_row(uint32_t k) const {
@@ -64,7 +66,7 @@ struct PackedKVGroupPlan {
         for (; k > 0; --k) {
             rows &= rows - 1;
         }
-        return static_cast<uint32_t>(__builtin_ctz(rows));
+        return static_cast<uint32_t>(tt::compiler::count_trailing_zeros32(rows));
     }
     constexpr uint32_t chunk_count() const { return tile_count() / chunk_tiles + (tile_count() % chunk_tiles != 0); }
     constexpr uint32_t valid_tiles(uint32_t chunk) const {
