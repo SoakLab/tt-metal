@@ -662,8 +662,8 @@ ProgramDescriptor build_rms_allgather_program_descriptor(
         reserved_packet_header_CB_index,  // reserved_packet_header_cb_id
         num_pages_per_packet,             // packet_size_in_pages
         stats_page_size,                  // tensor0_page_size
-        num_targets_forward,              // num_targets_forward_direction
-        num_targets_backward,             // num_targets_backward_direction
+        static_cast<uint32_t>(num_targets_forward),              // num_targets_forward_direction
+        static_cast<uint32_t>(num_targets_backward),             // num_targets_backward_direction
         num_links,
         (std::uint32_t)gamma.has_value(),
         (std::uint32_t)block_wt,
@@ -1031,9 +1031,9 @@ ProgramDescriptor build_rms_allgather_program_descriptor(
 
             std::vector<uint32_t> base_rt_args = {
                 stats_first_core_tile_start_offset,  // first_core_tile_start_offset
-                stats_tensor_cores_x.size(),         // num_cores
-                drain_sync_core.x,                   // out_ready_sem_noc0_x
-                drain_sync_core.y                    // out_ready_sem_noc0_y
+                static_cast<uint32_t>(stats_tensor_cores_x.size()),         // num_cores
+                static_cast<uint32_t>(drain_sync_core.x),                   // out_ready_sem_noc0_x
+                static_cast<uint32_t>(drain_sync_core.y)                    // out_ready_sem_noc0_y
             };
             all_gather_rts.insert(all_gather_rts.end(), base_rt_args.begin(), base_rt_args.end());
             all_gather_rts.insert(all_gather_rts.end(), stats_tensor_cores_x.begin(), stats_tensor_cores_x.end());
