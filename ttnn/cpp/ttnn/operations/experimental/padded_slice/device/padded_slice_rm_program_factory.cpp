@@ -156,7 +156,7 @@ get_padded_slice_runtime_args_rm_sharded_output(
     uint32_t output_row_size_bytes_offset = tt::round_up(output_row_size_bytes, dst_buffer_alignment);
     std::vector<uint32_t> common_reader_kernel_args = {
         0u,  // exact start address, set per core
-        input_page_size,
+        static_cast<uint32_t>(input_page_size),
         output_row_size_bytes,
         output_row_size_bytes_offset,
         num_dims,
@@ -231,7 +231,10 @@ get_padded_slice_runtime_args_rm_sharded_output(
             this_input_row_size_bytes);
 
         std::vector<uint32_t> writer_kernel_args = {
-            this_core_num_sticks, output_row_size_elems, this_input_row_size_bytes, output_row_size_bytes};
+            this_core_num_sticks,
+            output_row_size_elems,
+            static_cast<uint32_t>(this_input_row_size_bytes),
+            output_row_size_bytes};
         ret_val[core_index] = {reader_kernel_args, writer_kernel_args};
         core_index++;
     }
