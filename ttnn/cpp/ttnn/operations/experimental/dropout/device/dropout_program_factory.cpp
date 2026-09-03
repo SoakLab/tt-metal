@@ -212,7 +212,7 @@ DropoutCoreSplit dropout_core_split(const Tensor& input) {
         tt::tt_metal::split_work_to_cores(grid, num_tiles);
     return {
         num_cores,
-        grid.y,
+        static_cast<uint32_t>(grid.y),
         all_cores,
         core_group_1,
         core_group_2,
