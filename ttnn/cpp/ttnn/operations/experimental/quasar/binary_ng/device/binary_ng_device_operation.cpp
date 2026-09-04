@@ -8,6 +8,7 @@
 // and only breaks with TT_UNITY_BUILDS=OFF.
 #include <tt-metalium/device.hpp>
 #include <tt-metalium/sub_device_types.hpp>
+#include <tt_stl/unreachable.hpp>
 #include "ttnn/device_operation.hpp"
 #include "ttnn/operations/data_movement/common/synthesize_output_shard_spec.hpp"
 #include "binary_ng_utils.hpp"
@@ -118,7 +119,7 @@ CoreRangeSet get_worker_grid(
                 return sub_device_workers;
             }
         }
-        __builtin_unreachable();
+        ttsl::unreachable();
     };
 
     if (output_tensor.has_value() && output_tensor->is_sharded()) {
