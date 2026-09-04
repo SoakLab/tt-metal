@@ -1423,12 +1423,12 @@ tt::tt_metal::ProgramDescriptor all_gather_minimal_matmul_async_factory_helper(
             N_start_tile,
             N_end_tile,
             defer_write_k_block,
-            virtual_core.x,
-            virtual_core.y,
-            in0_injector_virtual_core.x,
-            in0_injector_virtual_core.y,
+            static_cast<uint32_t>(virtual_core.x),
+            static_cast<uint32_t>(virtual_core.y),
+            static_cast<uint32_t>(in0_injector_virtual_core.x),
+            static_cast<uint32_t>(in0_injector_virtual_core.y),
             in0_core_order_index,
-            in0_core_order.size(),
+            static_cast<uint32_t>(in0_core_order.size()),
             in0_fwd_idx,
             in0_bwd_idx};
         if (in0_is_fabric_core) {

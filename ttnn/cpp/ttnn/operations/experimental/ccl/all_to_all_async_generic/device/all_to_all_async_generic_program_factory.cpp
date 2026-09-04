@@ -1014,9 +1014,9 @@ AllToAllAsyncGenericProgram::create_at(
             mcast_dest_noc_end_x,
             mcast_dest_noc_end_y,
             mcast_size,
-            drain_sync_core.x,
-            drain_sync_core.y,
-            stream_device_offsets.size(),
+            static_cast<uint32_t>(drain_sync_core.x),
+            static_cast<uint32_t>(drain_sync_core.y),
+            static_cast<uint32_t>(stream_device_offsets.size()),
         };
 
         for (uint32_t i = 0; i < stream_device_offsets.size(); ++i) {

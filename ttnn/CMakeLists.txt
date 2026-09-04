@@ -154,6 +154,9 @@ target_include_directories(
     ttnn_core
     PUBLIC
         api
+        # MSVC only: experimental/ccl op headers include <tt_metal/impl/buffers/global_semaphore_impl.hpp>
+        # because MSVC's aggregate reflection needs GlobalSemaphoreImpl complete (see those headers).
+        "$<BUILD_INTERFACE:$<$<CXX_COMPILER_ID:MSVC>:${PROJECT_SOURCE_DIR}>>"
     PRIVATE
         api/ttnn
         core
@@ -335,6 +338,8 @@ if(WITH_PYTHON_BINDINGS)
         PUBLIC
             "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>"
             "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/cpp>"
+            # MSVC only, as for ttnn_core: the bindings include the experimental/ccl op headers.
+            "$<BUILD_INTERFACE:$<$<CXX_COMPILER_ID:MSVC>:${PROJECT_SOURCE_DIR}>>"
     )
 
     # TODO: This block was removed in main. Figure out how to interop with

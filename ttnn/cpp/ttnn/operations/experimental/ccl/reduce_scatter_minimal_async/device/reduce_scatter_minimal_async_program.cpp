@@ -2211,7 +2211,7 @@ ReduceScatterProgramArtifacts build_line_reduce_scatter_minimal_async_program_ar
                     fwd_bwd_semaphore_address,
                     is_forward,                    // is_forward
                     is_first_device_in_direction,  // is_first_device_in_direction
-                    num_targets_in_direction,      // num_targets_in_direction
+                    static_cast<uint32_t>(num_targets_in_direction),  // num_targets_in_direction
                     do_final_reduction,            // do_final_reduction
                     chunks_per_sync_val,           // chunks_per_sync
                     start_tiles_read,              // start_tiles_read
@@ -2241,8 +2241,8 @@ ReduceScatterProgramArtifacts build_line_reduce_scatter_minimal_async_program_ar
                     virtual_core.x,  // out_ready_sem_noc0_x
                     virtual_core.y,  // out_ready_sem_noc0_y
                     fwd_bwd_semaphore_address,
-                    opposite_core_coord.x,
-                    opposite_core_coord.y,
+                    static_cast<uint32_t>(opposite_core_coord.x),
+                    static_cast<uint32_t>(opposite_core_coord.y),
                     barrier_semaphore.has_value() && !using_persistent_buffers,  // use_barrier_sem
                     is_forward,                                                  // is_forward
                     is_first_device_in_direction,                                // is_first_device_in_direction
@@ -2275,7 +2275,7 @@ ReduceScatterProgramArtifacts build_line_reduce_scatter_minimal_async_program_ar
                 tt::tt_metal::SetRuntimeArgs(program, writer_kernel_id, {core}, writer_rt_args);
 
                 std::vector<uint32_t> reduce_rt_args = {
-                    num_total_reduction_steps,
+                    static_cast<uint32_t>(num_total_reduction_steps),
                     start_tiles_read,
                     start_tiles_to_read,
                 };
