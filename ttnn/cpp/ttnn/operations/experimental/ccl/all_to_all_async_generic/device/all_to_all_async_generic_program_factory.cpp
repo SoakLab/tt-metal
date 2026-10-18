@@ -975,8 +975,8 @@ AllToAllAsyncGenericProgram::create_at(
             program,
             kernel_id,
             {tensor_return_value.buffer()->address(),
-             init_barrier_semaphore.address(),
-             final_barrier_semaphore.address()});
+             static_cast<uint32_t>(init_barrier_semaphore.address()),
+             static_cast<uint32_t>(final_barrier_semaphore.address())});
     }
 
     CoreRange sender_box = sender_worker_core_range.bounding_box();
@@ -996,7 +996,7 @@ AllToAllAsyncGenericProgram::create_at(
         const uint32_t link = core_id / num_senders_per_link;
         const auto& stream_device_offsets = device_offsets[sender_stream];
         std::vector<uint32_t> sender_reader_rt_args = {
-            stream_device_offsets.size(),
+            static_cast<uint32_t>(stream_device_offsets.size()),
         };
         for (uint32_t i = 0; i < stream_device_offsets.size(); ++i) {
             sender_reader_rt_args.push_back(stream_device_offsets[i]);
@@ -1007,7 +1007,7 @@ AllToAllAsyncGenericProgram::create_at(
         tt::tt_metal::SetRuntimeArgs(program, sender_reader_kernel_id, {core}, sender_reader_rt_args);
 
         std::vector<uint32_t> sender_writer_rt_args = {
-            sender_stream,
+            static_cast<uint32_t>(sender_stream),
             link,
             mcast_dest_noc_start_x,
             mcast_dest_noc_start_y,

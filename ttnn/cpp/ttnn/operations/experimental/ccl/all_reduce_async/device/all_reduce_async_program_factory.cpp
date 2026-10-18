@@ -505,7 +505,7 @@ AllReduceAsyncMeshWorkloadFactory::cached_program_t AllReduceAsyncMeshWorkloadFa
             input_tensor_shard_num_pages,        // num_tiles_per_core
             worker_num_tiles_to_read,            // num_tiles_to_read
             input_first_core_tile_start_offset,  // first_core_tile_start_offset
-            input_tensor_cores_x.size(),         // num_cores
+            static_cast<uint32_t>(input_tensor_cores_x.size()),         // num_cores
         };
         reader_rt_args.insert(reader_rt_args.end(), input_tensor_cores_x.begin(), input_tensor_cores_x.end());
         reader_rt_args.insert(reader_rt_args.end(), input_tensor_cores_y.begin(), input_tensor_cores_y.end());
@@ -551,13 +551,13 @@ AllReduceAsyncMeshWorkloadFactory::cached_program_t AllReduceAsyncMeshWorkloadFa
             output_tensor_shard_num_pages,        // num_tiles_per_core
             worker_num_tiles_to_read,             // num_tiles_to_read
             output_first_core_tile_start_offset,  // first_core_tile_start_offset
-            output_tensor_cores_x.size(),         // num_cores
+            static_cast<uint32_t>(output_tensor_cores_x.size()),         // num_cores
             num_mcast_cores,                      // num_mcast_cores
-            drain_sync_core.x,                    // out_ready_sem_noc0_x
-            drain_sync_core.y,                    // out_ready_sem_noc0_y
+            static_cast<uint32_t>(drain_sync_core.x),                    // out_ready_sem_noc0_x
+            static_cast<uint32_t>(drain_sync_core.y),                    // out_ready_sem_noc0_y
             out_ready_sem_wait_value,             // out_ready_sem_wait_value
             reduction_semaphore_ids[link],        // reduction_semaphore_id
-            mcast_start_x.size(),                 // num_mcast_ranges
+            static_cast<uint32_t>(mcast_start_x.size()),                 // num_mcast_ranges
             link,                                 // link
         };
         writer_rt_args.insert(writer_rt_args.end(), output_tensor_cores_x.begin(), output_tensor_cores_x.end());
@@ -602,8 +602,8 @@ AllReduceAsyncMeshWorkloadFactory::cached_program_t AllReduceAsyncMeshWorkloadFa
     }
 
     SetCommonRuntimeArgs(program, worker_sender_reader_kernel_id, {input_tensor.buffer()->address()});
-    SetCommonRuntimeArgs(program, worker_sender_writer_kernel_id, {semaphore.address()});
-    SetCommonRuntimeArgs(program, reduction_reader_kernel_id, {semaphore.address()});
+    SetCommonRuntimeArgs(program, worker_sender_writer_kernel_id, {static_cast<uint32_t>(semaphore.address())});
+    SetCommonRuntimeArgs(program, reduction_reader_kernel_id, {static_cast<uint32_t>(semaphore.address())});
     return {
         std::move(program),
         shared_variables_t{

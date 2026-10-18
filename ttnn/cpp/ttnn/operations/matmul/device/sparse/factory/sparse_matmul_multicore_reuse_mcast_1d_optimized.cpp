@@ -495,7 +495,7 @@ ttnn::device_operation::ProgramArtifacts SparseMatmulMultiCoreReuseMcast1DProgra
         dataflow_buffers.push_back(DataflowBufferSpec{
             .unique_id = BIAS_DFB,
             .entry_size = bias_aligned_tile_size,
-            .num_entries = 2 * out_block_w,
+            .num_entries = static_cast<uint32_t>(2 * out_block_w),
             .data_format_metadata = bias_data_format,
             .tile_format_metadata = bias_tile,
         });

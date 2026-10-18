@@ -611,8 +611,8 @@ ProgramDescriptor build_program_descriptor(
             static_cast<uint32_t>(output_tensor_cores_x.size()),  // num_cores
             static_cast<uint32_t>(wait_output_semaphore),         // wait_output_semaphore
             static_cast<uint32_t>(reset_global_semaphore),        // reset_global_semaphore
-            drain_sync_core.x,
-            drain_sync_core.y,
+            static_cast<uint32_t>(drain_sync_core.x),
+            static_cast<uint32_t>(drain_sync_core.y),
             concat_semaphore_id,
             concat_semaphore_id2,
         };

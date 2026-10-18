@@ -896,10 +896,10 @@ ReduceScatterProgramArtifacts build_ring_reduce_scatter_minimal_async_program_ar
                 std::vector<uint32_t> writer_rt_args;
                 if (normalized_dim == 0) {
                     writer_rt_args = {
-                        virtual_core.x,                                              // this core.x
-                        virtual_core.y,                                              // this core.y
-                        opposite_core_coord.x,                                       // opposite direction core.x
-                        opposite_core_coord.y,                                       // opposite direction core.y
+                        static_cast<uint32_t>(virtual_core.x),                                              // this core.x
+                        static_cast<uint32_t>(virtual_core.y),                                              // this core.y
+                        static_cast<uint32_t>(opposite_core_coord.x),                                       // opposite direction core.x
+                        static_cast<uint32_t>(opposite_core_coord.y),                                       // opposite direction core.y
                         barrier_semaphore.has_value() && !using_persistent_buffers,  // use_barrier_sem
                         dir,                                                         // direction
                         chunks_per_sync_val,                                         // chunks_per_sync
@@ -908,10 +908,10 @@ ReduceScatterProgramArtifacts build_ring_reduce_scatter_minimal_async_program_ar
                     };
                 } else {
                     writer_rt_args = {
-                        virtual_core.x,                                              // this core.x
-                        virtual_core.y,                                              // this core.y
-                        opposite_core_coord.x,                                       // opposite direction core.x
-                        opposite_core_coord.y,                                       // opposite direction core.y
+                        static_cast<uint32_t>(virtual_core.x),                                              // this core.x
+                        static_cast<uint32_t>(virtual_core.y),                                              // this core.y
+                        static_cast<uint32_t>(opposite_core_coord.x),                                       // opposite direction core.x
+                        static_cast<uint32_t>(opposite_core_coord.y),                                       // opposite direction core.y
                         barrier_semaphore.has_value() && !using_persistent_buffers,  // use_barrier_sem
                         dir,                                                         // direction
                         chunks_per_sync_val,                                         // chunks_per_sync
@@ -1574,10 +1574,10 @@ ReduceScatterDescriptorArtifacts build_ring_reduce_scatter_minimal_async_program
                 std::vector<uint32_t> writer_rt_args;
                 if (normalized_dim == 0) {
                     writer_rt_args = {
-                        virtual_core.x,                                              // this core.x
-                        virtual_core.y,                                              // this core.y
-                        opposite_core_coord.x,                                       // opposite direction core.x
-                        opposite_core_coord.y,                                       // opposite direction core.y
+                        static_cast<uint32_t>(virtual_core.x),                                              // this core.x
+                        static_cast<uint32_t>(virtual_core.y),                                              // this core.y
+                        static_cast<uint32_t>(opposite_core_coord.x),                                       // opposite direction core.x
+                        static_cast<uint32_t>(opposite_core_coord.y),                                       // opposite direction core.y
                         barrier_semaphore.has_value() && !using_persistent_buffers,  // use_barrier_sem
                         dir,                                                         // direction
                         chunks_per_sync_val,                                         // chunks_per_sync
@@ -1586,10 +1586,10 @@ ReduceScatterDescriptorArtifacts build_ring_reduce_scatter_minimal_async_program
                     };
                 } else {
                     writer_rt_args = {
-                        virtual_core.x,                                              // this core.x
-                        virtual_core.y,                                              // this core.y
-                        opposite_core_coord.x,                                       // opposite direction core.x
-                        opposite_core_coord.y,                                       // opposite direction core.y
+                        static_cast<uint32_t>(virtual_core.x),                                              // this core.x
+                        static_cast<uint32_t>(virtual_core.y),                                              // this core.y
+                        static_cast<uint32_t>(opposite_core_coord.x),                                       // opposite direction core.x
+                        static_cast<uint32_t>(opposite_core_coord.y),                                       // opposite direction core.y
                         barrier_semaphore.has_value() && !using_persistent_buffers,  // use_barrier_sem
                         dir,                                                         // direction
                         chunks_per_sync_val,                                         // chunks_per_sync
@@ -2238,15 +2238,15 @@ ReduceScatterProgramArtifacts build_line_reduce_scatter_minimal_async_program_ar
                     mesh_device->worker_core_from_logical_core(termination_master_logical_core);
 
                 std::vector<uint32_t> writer_rt_args = {
-                    virtual_core.x,  // out_ready_sem_noc0_x
-                    virtual_core.y,  // out_ready_sem_noc0_y
+                    static_cast<uint32_t>(virtual_core.x),  // out_ready_sem_noc0_x
+                    static_cast<uint32_t>(virtual_core.y),  // out_ready_sem_noc0_y
                     fwd_bwd_semaphore_address,
                     static_cast<uint32_t>(opposite_core_coord.x),
                     static_cast<uint32_t>(opposite_core_coord.y),
                     barrier_semaphore.has_value() && !using_persistent_buffers,  // use_barrier_sem
                     is_forward,                                                  // is_forward
                     is_first_device_in_direction,                                // is_first_device_in_direction
-                    num_targets_in_direction,                                    // num_targets_in_direction
+                    static_cast<uint32_t>(num_targets_in_direction),                                    // num_targets_in_direction
                     do_final_reduction,                                          // do_final_reduction
                     chunks_per_sync_val,                                         // chunks_per_sync
                     start_pages_read_in_row,                                     // start_pages_read_in_row

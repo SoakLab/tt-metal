@@ -672,7 +672,7 @@ tt::tt_metal::ProgramDescriptor UpdatePaddedKvCacheDeviceOperation::ProgramFacto
                 .total_size = kNumInputPagesDoubleBuffered * untilize_tiles * rope_tile_size,
                 .core_ranges = all_cores,
                 .format_descriptors = {{CBFormatDescriptor{
-                    .buffer_index = cb_index,
+                    .buffer_index = static_cast<uint8_t>(cb_index),
                     .data_format = tt::DataFormat::Float16_b,
                     .page_size = rope_tile_size,
                 }}},
