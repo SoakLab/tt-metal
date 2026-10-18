@@ -3,8 +3,10 @@
 
 #include "tt_metal/distributed/host_region.hpp"
 
+#ifndef _WIN32
 #include <sys/mman.h>
 #include <sys/resource.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -33,6 +35,13 @@ uint64_t arena_offset_of(AliasArena a, uint32_t core) {
 // mmap, not the heap: RingAlias MAP_FIXEDs over the arenas, which would swap out pages an
 // allocator still believed it owned. Over-allocates for 2 MiB alignment, then trims.
 uint8_t* map_region(uint64_t bytes) {
+#ifdef _WIN32
+    // Not supported on Windows: the region exists to be overlaid in place by RingAlias (MAP_FIXED
+    // shm views at fixed arena offsets), which has no Windows equivalent here. Fail at the one entry
+    // point every user goes through (reserved_base), before anything is pinned or overlaid.
+    (void)bytes;
+    throw std::runtime_error("HostRegion (UVA host arenas) is not supported on Windows");
+#else
     void* const raw = ::mmap(nullptr, bytes + kAlign2M, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (raw == MAP_FAILED) {
         return nullptr;
@@ -48,6 +57,7 @@ uint8_t* map_region(uint64_t bytes) {
         ::munmap(reinterpret_cast<void*>(tail), end - tail);
     }
     return reinterpret_cast<uint8_t*>(aligned);
+#endif
 }
 
 void validate_shape(uint32_t chip, uint32_t cores_in_use, HostTopology topology, HostRegion::Grid grid) {
@@ -239,10 +249,14 @@ uint64_t HostRegion::alias_tail_offset(AliasArena arena, uint32_t core) const {
 
 PinLimits query_pin_limits(const std::shared_ptr<tt::tt_metal::distributed::MeshDevice>& mesh_device) {
     PinLimits out;
+#ifdef _WIN32
+    out.rlimit_memlock = UINT64_MAX;  // no RLIMIT_MEMLOCK; the driver's pin limits below still apply
+#else
     rlimit rl{};
     if (getrlimit(RLIMIT_MEMLOCK, &rl) == 0) {
         out.rlimit_memlock = (rl.rlim_cur == RLIM_INFINITY) ? UINT64_MAX : static_cast<uint64_t>(rl.rlim_cur);
     }
+#endif
     const auto params = GetMemoryPinningParameters(*mesh_device);
     out.max_pins = params.max_pins;
     out.max_total_pin = params.max_total_pin_size;
@@ -319,8 +333,10 @@ void HostRegion::provision(
 
     // Both advisory, and over the whole mapping rather than the pinned prefix: MADV_HUGEPAGE
     // only acts on a 2 MiB range it covers fully, which is what region_bytes_ rounds up for.
+#ifndef _WIN32
     (void)madvise(base, region_bytes_, MADV_HUGEPAGE);
     (void)madvise(base, region_bytes_, MADV_DONTFORK);
+#endif
     zero_around_aliases(want);
 
     // PinnedMemory pins what this points at; it does not allocate. The no-op deleter is

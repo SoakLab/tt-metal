@@ -6,9 +6,11 @@
 #include <cerrno>
 #include <cstring>
 
+#ifndef _WIN32
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#endif
 
 #include <fmt/format.h>
 
@@ -38,6 +40,7 @@ struct RingAlias::Impl {
         if (region) {
             region->clear_aliases(arena);
         }
+#ifndef _WIN32  // map() never overlays anything on Windows, so there is nothing to restore
         for (size_t c = 0; c < base.size(); ++c) {
             if (base[c] == nullptr || bytes[c] == 0) {
                 continue;
@@ -56,6 +59,7 @@ struct RingAlias::Impl {
             base[c] = nullptr;
             bytes[c] = 0;
         }
+#endif
     }
 };
 
@@ -132,6 +136,13 @@ std::unique_ptr<RingAlias> RingAlias::map(
             return nullptr;
         }
 
+#ifdef _WIN32
+        // Not supported on Windows: overlaying a named shm object at a fixed address inside an
+        // existing mapping (MAP_FIXED) has no equivalent here, and HostRegion itself is unavailable.
+        (void)target;
+        err = "ring-alias: not supported on Windows (needs MAP_FIXED shm overlays)";
+        return nullptr;
+#else
         const int fd = ::shm_open(s.shm_name.c_str(), O_RDWR, 0);
         if (fd < 0) {
             err = "ring-alias: shm_open(" + s.shm_name + ") failed: " + std::strerror(errno);
@@ -152,6 +163,7 @@ std::unique_ptr<RingAlias> RingAlias::map(
 
         im.base[c] = static_cast<uint8_t*>(p);
         im.bytes[c] = rounded;
+#endif
 
         // Without this, provision() zeroes and reset_banks_and_arenas() complement-fills
         // over the socket's own counter word and the connector state behind it.
