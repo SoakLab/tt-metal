@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -78,7 +79,7 @@ public:
             // Snapshotted, so f() popping a core's last entry cannot disturb this walk.
             uint64_t m = live_[w];
             while (m != 0) {
-                const uint32_t b = static_cast<uint32_t>(__builtin_ctzll(m));
+                const uint32_t b = static_cast<uint32_t>(std::countr_zero(m));
                 m &= m - 1;
                 f(w * 64 + b);
             }

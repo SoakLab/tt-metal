@@ -8,9 +8,19 @@
 #include "jit_build_cache.hpp"
 #include "jit_device_config.hpp"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <fcntl.h>
 #include <sys/file.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -77,6 +87,40 @@ uint32_t get_or_assign_profiler_tu_id(const std::string& registry_path, const st
     static std::mutex mtx;
     std::lock_guard<std::mutex> lk(mtx);
 
+#ifdef _WIN32
+    // LockFileEx locks are mandatory on Windows: locking the registry itself would also block the
+    // std::ifstream/std::ofstream below. Hold an exclusive lock on a sidecar "<registry>.lock" instead;
+    // it serializes cooperating builds the way the advisory flock() does on Linux.
+    struct RegistryLock {
+        HANDLE handle;
+        explicit RegistryLock(const std::string& path) :
+            handle(CreateFileA(
+                (path + ".lock").c_str(),
+                GENERIC_READ | GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                nullptr,
+                OPEN_ALWAYS,
+                FILE_ATTRIBUTE_NORMAL,
+                nullptr)) {
+            TT_FATAL(
+                handle != INVALID_HANDLE_VALUE,
+                "Failed to open profiler zone tu-id registry lock '{}.lock': error {}",
+                path,
+                static_cast<unsigned>(GetLastError()));
+            OVERLAPPED whole_file{};
+            if (!LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &whole_file)) {
+                const DWORD err = GetLastError();
+                CloseHandle(handle);
+                TT_THROW("Failed to lock profiler zone tu-id registry '{}': error {}", path, static_cast<unsigned>(err));
+            }
+        }
+        ~RegistryLock() {
+            OVERLAPPED whole_file{};
+            UnlockFileEx(handle, 0, MAXDWORD, MAXDWORD, &whole_file);
+            CloseHandle(handle);
+        }
+    } registry_lock(registry_path);
+#else
     struct RegistryLock {
         int fd;
         explicit RegistryLock(const std::string& path) : fd(::open(path.c_str(), O_RDWR | O_CREAT, 0644)) {
@@ -92,6 +136,7 @@ uint32_t get_or_assign_profiler_tu_id(const std::string& registry_path, const st
             ::close(fd);
         }
     } registry_lock(registry_path);
+#endif
 
     std::vector<bool> taken(TT_ZONE_TU_COUNT, false);
     {

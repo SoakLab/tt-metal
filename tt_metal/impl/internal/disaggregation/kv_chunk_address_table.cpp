@@ -344,9 +344,28 @@ void KvChunkAddressTable::set_strided_row(
     for (size_t r = 0; r < step; r++) {
         // Residue r holds ceil((npc - r) / step) chunks; its last address must not wrap.
         const uint64_t count = (map->num_position_chunks - r + step - 1) / step;
+#if defined(__SIZEOF_INT128__)
         const __int128 last = static_cast<__int128>(bases[r]) + static_cast<__int128>(strides[r]) * (count - 1);
+        const bool last_in_range = last >= 0 && last <= static_cast<__int128>(std::numeric_limits<uint64_t>::max());
+#else
+        // No __int128 (MSVC): the same range check with 64-bit overflow tests on |stride| * (count - 1).
+        const bool last_in_range = [&] {
+            constexpr uint64_t kMax = std::numeric_limits<uint64_t>::max();
+            const uint64_t n = count - 1;
+            const uint64_t magnitude =
+                strides[r] < 0 ? 0 - static_cast<uint64_t>(strides[r]) : static_cast<uint64_t>(strides[r]);
+            if (n == 0 || magnitude == 0) {
+                return true;
+            }
+            if (n > kMax / magnitude) {
+                return false;  // |stride| * n >= 2^64: out of range whichever way it points
+            }
+            const uint64_t span = magnitude * n;
+            return strides[r] < 0 ? span <= bases[r] : span <= kMax - bases[r];
+        }();
+#endif
         TT_FATAL(
-            last >= 0 && last <= static_cast<__int128>(std::numeric_limits<uint64_t>::max()),
+            last_in_range,
             "strided row residue {} wraps: base {:#x} + stride {} x {} (config {})",
             r,
             bases[r],

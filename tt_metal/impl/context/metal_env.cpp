@@ -178,7 +178,14 @@ void MetalEnvImpl::initialize_base_objects() {
         default_quasar_noc_att_from_path(*this->rtoptions_);
     }
     if (platform_arch == tt::ARCH::QUASAR && this->rtoptions_->get_noc_att_map() == "grendel_qsr1") {
+#ifdef _WIN32
+        // No setenv() in the Windows CRT: _putenv_s, keeping setenv's do-not-overwrite flag (0).
+        if (std::getenv("TT_UMD_NOC_ATT") == nullptr) {
+            _putenv_s("TT_UMD_NOC_ATT", "grendel_qsr1");
+        }
+#else
         setenv("TT_UMD_NOC_ATT", "grendel_qsr1", 0);
+#endif
     }
 
     cluster_ = std::make_unique<Cluster>(*this->rtoptions_);
