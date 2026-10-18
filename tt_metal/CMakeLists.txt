@@ -2,6 +2,13 @@ add_compile_options("$<$<CXX_COMPILER_ID:Clang>:-Wunused-parameter>")
 
 include(sources.cmake)
 
+if(WIN32)
+    # The streaming profiler's host receiver is Linux-only (pthread/numa/prctl, GNU attributes on
+    # template lambdas, simde AVX2 frame decode) and is not supported on Windows: its sources are
+    # left out, and MeshDeviceImpl::init_streaming_profiler() rejects TT_METAL_STREAMING_PROFILER.
+    list(FILTER TT_METAL_SOURCES EXCLUDE REGEX "^impl/streaming_profiler/")
+endif()
+
 add_library(tt_metal)
 add_library(TT::Metalium ALIAS tt_metal)
 add_library(Metalium::Metal ALIAS tt_metal) # For backwards compatibility

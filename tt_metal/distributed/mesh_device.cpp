@@ -53,7 +53,15 @@
 #include "distributed/fd_mesh_command_queue.hpp"
 #include "distributed/realtime_profiler_manager.hpp"
 #include <tt-metalium/experimental/trace_allocation_tracker.hpp>
+#ifdef _WIN32
+// The streaming profiler is not built on Windows (tt_metal/CMakeLists.txt). Receiver is never
+// constructed there; this empty definition only gives streaming_profiler_'s deleter a complete type.
+namespace tt::tt_metal::streaming_profiler {
+class Receiver {};
+}  // namespace tt::tt_metal::streaming_profiler
+#else
 #include "impl/streaming_profiler/receiver.hpp"
+#endif
 #include "impl/buffers/tensor_prefetcher_manager.hpp"
 #include "impl/buffers/drisc_l1_arena.hpp"
 #include "distributed/sd_mesh_command_queue.hpp"
@@ -1824,7 +1832,13 @@ void MeshDeviceImpl::init_streaming_profiler(const std::shared_ptr<MeshDevice>& 
         metal_env().get_hal().get_arch() != tt::ARCH::QUASAR,
         "TT_METAL_STREAMING_PROFILER is not supported on Quasar: the streaming profiler needs a DRISC drainer, "
         "which Quasar does not have. Use TT_METAL_DEVICE_PROFILER instead.");
+#ifdef _WIN32
+    TT_THROW(
+        "TT_METAL_STREAMING_PROFILER is not supported on Windows: the streaming profiler's host receiver is "
+        "Linux-only. Use TT_METAL_DEVICE_PROFILER instead.");
+#else
     streaming_profiler_ = streaming_profiler::Receiver::create(mesh_device);
+#endif
 }
 
 void MeshDeviceImpl::trigger_realtime_profiler_sync_check() {
