@@ -6,7 +6,7 @@ add_library(
     ALIAS ttnn_op_experimental_deepseek_prefill_compressor_state_exchange
 )
 
-target_precompile_headers(ttnn_op_experimental_deepseek_prefill_compressor_state_exchange REUSE_FROM TT::CommonPCH)
+tt_reuse_precompile_headers(ttnn_op_experimental_deepseek_prefill_compressor_state_exchange TT::CommonPCH)
 TT_ENABLE_UNITY_BUILD(ttnn_op_experimental_deepseek_prefill_compressor_state_exchange)
 
 set_target_properties(
