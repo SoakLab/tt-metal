@@ -10,7 +10,14 @@
 #include <string>
 #include <sys/stat.h>
 #include <fcntl.h>
+#ifdef _WIN32
+#include <io.h>  // open/close/fstat
+#ifndef O_CLOEXEC
+#define O_CLOEXEC _O_NOINHERIT  // the Windows analogue: the descriptor is not inherited by children
+#endif
+#else
 #include <unistd.h>
+#endif
 #include <cstring>
 
 #include <flatbuffers/flatbuffers.h>
@@ -24,6 +31,12 @@
 #include "tensor/flatbuffer/tensor_file_layout.hpp"
 #include "tensor/flatbuffer/tensor_flatbuffer.hpp"
 #include "ttnn/distributed/host_ccl.hpp"
+
+#ifdef _WIN32
+// The CRT's plain `struct stat` carries a 32-bit st_size; tensor files can exceed 2 GiB.
+#define stat _stat64
+#define fstat _fstat64
+#endif
 
 namespace ttnn {
 using tt::tt_metal::MemoryPin;

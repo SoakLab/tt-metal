@@ -15,10 +15,24 @@
 #include <mutex>
 #include <string>
 #include <string_view>
-#include <sys/mman.h>
 #include <sys/stat.h>
-#include <unistd.h>
 #include <utility>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <io.h>
+#include <process.h>
+#else
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 #include <fmt/format.h>
 
@@ -106,6 +120,46 @@ struct SiblingFile {
 // narrows access to it; otherwise it is created 0666 under the umask, as fopen would create `path`. A writer killed
 // outright leaves this file behind; its name does not end in .tensorbin, so cache listings that glob for tensorbins
 // never pick it up.
+#ifdef _WIN32
+// Windows: no permission bits beyond read-only to carry over and no fchmod, so the file is created
+// writable for its owner like fopen would; _O_NOINHERIT is the analogue of O_CLOEXEC, and _O_BINARY
+// keeps the CRT from translating newlines in the tensor data.
+SiblingFile create_sibling_file(const std::string& path) {
+    while (true) {
+        SiblingFile sibling{.path = fmt::format("{}.tmp.{}.{}", path, ::_getpid(), next_temp_file_id())};
+        sibling.fd = ::_open(
+            sibling.path.c_str(),
+            _O_WRONLY | _O_CREAT | _O_EXCL | _O_NOINHERIT | _O_BINARY,
+            _S_IREAD | _S_IWRITE);
+        if (sibling.fd == -1) {
+            TT_FATAL(
+                errno == EEXIST,
+                "Cannot create a temporary file next to \"{}\": errno={} \"{}\"",
+                path,
+                errno,
+                strerror(errno));
+            continue;
+        }
+        return sibling;
+    }
+}
+
+int close_fd(int fd) { return ::_close(fd); }
+int unlink_path(const char* path) { return ::_unlink(path); }
+FILE* fdopen_write(int fd) { return ::_fdopen(fd, "wb"); }
+
+// rename() never replaces an existing file on Windows. MoveFileEx(MOVEFILE_REPLACE_EXISTING) is the
+// atomic same-volume replace; it fails (sharing violation) while another handle or mapping still holds
+// the destination open, e.g. a tensor of this process still loaded from it.
+bool replace_file(const std::string& from, const std::string& to) {
+    if (MoveFileExA(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        return true;
+    }
+    const DWORD error = GetLastError();
+    errno = (error == ERROR_ACCESS_DENIED || error == ERROR_SHARING_VIOLATION) ? EACCES : EIO;
+    return false;
+}
+#else
 SiblingFile create_sibling_file(const std::string& path) {
     struct stat path_stat{};
     const bool path_exists = stat(path.c_str(), &path_stat) == 0;
@@ -137,6 +191,12 @@ SiblingFile create_sibling_file(const std::string& path) {
     }
 }
 
+int close_fd(int fd) { return close(fd); }
+int unlink_path(const char* path) { return unlink(path); }
+FILE* fdopen_write(int fd) { return fdopen(fd, "wb"); }
+bool replace_file(const std::string& from, const std::string& to) { return rename(from.c_str(), to.c_str()) == 0; }
+#endif
+
 }  // namespace
 
 void write_tensor_file(
@@ -144,13 +204,13 @@ void write_tensor_file(
     const flatbuffers::FlatBufferBuilder& builder,
     ttsl::Span<const SerializedTensorBuffer> buffers) {
     SiblingFile temp = create_sibling_file(file_name);
-    auto remove_temp_file = ttsl::make_cleanup([&temp]() { unlink(temp.path.c_str()); });
+    auto remove_temp_file = ttsl::make_cleanup([&temp]() { unlink_path(temp.path.c_str()); });
 
     auto close_file = [](FILE* file) { fclose(file); };
-    std::unique_ptr<FILE, decltype(close_file)> file(fdopen(temp.fd, "wb"));
+    std::unique_ptr<FILE, decltype(close_file)> file(fdopen_write(temp.fd));
     if (file == nullptr) {
         const int fdopen_errno = errno;
-        close(temp.fd);
+        close_fd(temp.fd);
         TT_THROW(
             "Cannot open a temporary file next to \"{}\" for writing: errno={} \"{}\"",
             file_name,
@@ -163,7 +223,7 @@ void write_tensor_file(
     // fully written file may be renamed into place.
     TT_FATAL(fclose(file.release()) == 0, "Failed to write \"{}\": errno={} \"{}\"", file_name, errno, strerror(errno));
     TT_FATAL(
-        rename(temp.path.c_str(), file_name.c_str()) == 0,
+        replace_file(temp.path, file_name),
         "Failed to rename \"{}\" to \"{}\": errno={} \"{}\"",
         temp.path,
         file_name,
@@ -172,6 +232,27 @@ void write_tensor_file(
     std::move(remove_temp_file).cancel();
 }
 
+#ifdef _WIN32
+// Windows: a read-only view of a file mapping created on the descriptor's handle. The view keeps the
+// mapping alive, so both the mapping handle here and the caller's descriptor can be closed once it is
+// mapped. Views are always shared with the file (there is no MAP_PRIVATE choice to fall back to).
+std::shared_ptr<void> map_tensor_file(int fd, size_t file_size, std::string_view file_name) {
+    const auto file_handle = reinterpret_cast<HANDLE>(::_get_osfhandle(fd));
+    TT_FATAL(file_handle != INVALID_HANDLE_VALUE, "Invalid descriptor for tensor file \"{}\"", file_name);
+    HANDLE mapping = CreateFileMappingA(file_handle, nullptr, PAGE_READONLY, 0, 0, nullptr);
+    TT_FATAL(
+        mapping != nullptr,
+        "Failed to map file \"{}\": CreateFileMapping error {}",
+        file_name,
+        static_cast<unsigned>(GetLastError()));
+    void* view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, file_size);
+    const DWORD view_error = GetLastError();
+    CloseHandle(mapping);
+    TT_FATAL(
+        view != nullptr, "Failed to map file \"{}\": MapViewOfFile error {}", file_name, static_cast<unsigned>(view_error));
+    return std::shared_ptr<void>(view, [](void* addr) { UnmapViewOfFile(addr); });
+}
+#else
 std::shared_ptr<void> map_tensor_file(int fd, size_t file_size, std::string_view file_name) {
     void* mapping = mmap(nullptr, file_size, PROT_READ, MAP_SHARED, fd, 0);
     if (mapping == MAP_FAILED) {
@@ -197,5 +278,6 @@ std::shared_ptr<void> map_tensor_file(int fd, size_t file_size, std::string_view
     }
     return std::shared_ptr<void>(mapping, [file_size](void* addr) { munmap(addr, file_size); });
 }
+#endif
 
 }  // namespace ttnn
