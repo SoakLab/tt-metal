@@ -32,6 +32,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#undef IGNORE  // winbase.h macro; collides with umd TopologyDiscoveryOptions::Action::IGNORE
 
 #include <atomic>
 #include <process.h>

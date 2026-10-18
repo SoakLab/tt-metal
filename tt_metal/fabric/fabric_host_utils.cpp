@@ -412,6 +412,7 @@ void serialize_intermesh_port_assignment_to_file(
 #define NOMINMAX
 #endif
 #include <windows.h>
+#undef IGNORE  // winbase.h macro; collides with umd TopologyDiscoveryOptions::Action::IGNORE
 
 namespace tt::tt_metal {
 

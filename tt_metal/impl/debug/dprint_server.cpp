@@ -10,6 +10,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>  // SetThreadDescription
+#undef IGNORE  // winbase.h macro; collides with umd TopologyDiscoveryOptions::Action::IGNORE
 #else
 #include <pthread.h>
 #endif

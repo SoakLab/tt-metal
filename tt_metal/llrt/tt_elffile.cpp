@@ -15,6 +15,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#undef IGNORE  // winbase.h macro; collides with umd TopologyDiscoveryOptions::Action::IGNORE
 // windows.h macro-renames LoadImage to LoadImageA/W; this file has its own LoadImage virtual.
 #undef LoadImage
 
