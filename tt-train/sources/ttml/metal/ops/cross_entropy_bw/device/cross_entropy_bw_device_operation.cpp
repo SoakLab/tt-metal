@@ -48,6 +48,25 @@ void CrossEntropyBackwardDeviceOperation::validate_on_program_cache_miss(
     if (preallocated_output_tensor.has_value()) {
         check_device_tensor(preallocated_output_tensor.value(), "CrossEntropyBackward", "Preallocated Output");
     }
+
+    TT_FATAL(
+        tensor_args.row_max.has_value() == tensor_args.row_recip_sum.has_value(),
+        "CrossEntropyBackward: row_max and row_recip_sum are given together or not at all");
+    if (tensor_args.row_max.has_value()) {
+        auto row_shape = input_tensor.logical_shape();
+        row_shape[-1] = 1U;
+        for (const auto& [stats, dtype, what] :
+             {std::tuple{&*tensor_args.row_max, tt::tt_metal::DataType::BFLOAT16, "Row max"},
+              std::tuple{&*tensor_args.row_recip_sum, tt::tt_metal::DataType::FLOAT32, "Row recip sum"}}) {
+            check_device_tensor(*stats, "CrossEntropyBackward", what, {.dtypes = {dtype}, .layout = tt::tt_metal::Layout::TILE});
+            TT_FATAL(
+                stats->logical_shape() == row_shape,
+                "CrossEntropyBackward: {} must have the shape {}, got {}",
+                what,
+                row_shape,
+                stats->logical_shape());
+        }
+    }
 }
 
 CrossEntropyBackwardDeviceOperation::spec_return_value_t CrossEntropyBackwardDeviceOperation::compute_output_specs(
@@ -82,7 +101,7 @@ ttsl::hash::hash_t CrossEntropyBackwardDeviceOperation::compute_program_hash(
     const auto& input_tensor = tensor_args.input;
     const auto& input_logical_shape = input_tensor.logical_shape();
     return tt::tt_metal::operation::hash_operation<CrossEntropyBackwardDeviceOperation>(
-        args, input_tensor.dtype(), input_logical_shape);
+        args, input_tensor.dtype(), input_logical_shape, tensor_args.row_max.has_value());
 }
 
 }  // namespace ttml::metal::ops::cross_entropy_bw::device
@@ -94,7 +113,9 @@ ttml_cross_entropy_bw(
     const ttnn::Tensor& input_tensor,
     const ttnn::Tensor& target_tensor,
     float scaler,
-    const std::optional<ttnn::Tensor>& preallocated_output) {
+    const std::optional<ttnn::Tensor>& preallocated_output,
+    const std::optional<ttnn::Tensor>& row_max,
+    const std::optional<ttnn::Tensor>& row_recip_sum) {
     using OperationType = ttml::metal::ops::cross_entropy_bw::device::CrossEntropyBackwardDeviceOperation;
 
     auto operation_attributes = OperationType::operation_attributes_t{.scaler = scaler};
@@ -102,6 +123,8 @@ ttml_cross_entropy_bw(
         .input = input_tensor,
         .target = target_tensor,
         .preallocated_output = preallocated_output,
+        .row_max = row_max,
+        .row_recip_sum = row_recip_sum,
     };
 
     return ttnn::device_operation::launch<OperationType>(operation_attributes, tensor_args);

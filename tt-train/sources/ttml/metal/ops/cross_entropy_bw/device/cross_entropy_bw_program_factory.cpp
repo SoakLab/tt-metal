@@ -30,6 +30,8 @@ constexpr uint32_t kInputBufferIdx = 0;
 constexpr uint32_t kTargetBufferIdx = 1U;
 // writer runtime args
 constexpr uint32_t kOutputBufferIdx = 0;
+constexpr uint32_t kRowMaxBufferIdx = 4U;
+constexpr uint32_t kRowRecipSumBufferIdx = 5U;
 
 constexpr auto kInputCbIndex = tt::CBIndex::c_0;
 constexpr auto kTargetCbIndex = tt::CBIndex::c_1;
@@ -55,6 +57,7 @@ constexpr uint32_t kPageElementsNumber = 32U;
 
 const std::string kMaskWDefineKey = "DO_MASK_W";
 const std::string kEverythingFitsInL1DefineKey = "EVERYTHING_FITS_IN_L1";
+const std::string kUseRowStatsDefineKey = "USE_ROW_STATS";
 
 }  // namespace
 
@@ -150,7 +153,9 @@ CrossEntropyBackwardProgramFactory::cached_program_t CrossEntropyBackwardProgram
     const uint64_t required_L1_in_bytes =
         input_memory + masks_memory + scalers_memory + max_value_memory + exp_sum_memory + output_memory;
     // Is everything fits in L1
-    const bool everything_fits_in_l1 = required_L1_in_bytes <= available_L1_in_bytes;
+    // With the statistics of the forward pass every row is read once, as it streams through.
+    const bool use_row_stats = tensor_args.row_max.has_value();
+    const bool everything_fits_in_l1 = !use_row_stats && required_L1_in_bytes <= available_L1_in_bytes;
 
     const uint32_t num_input_tiles = (everything_fits_in_l1) ? Wt : twice_block_size;
     const uint32_t num_output_tiles = twice_block_size;
@@ -245,6 +250,9 @@ CrossEntropyBackwardProgramFactory::cached_program_t CrossEntropyBackwardProgram
     if (everything_fits_in_l1) {
         defines[kEverythingFitsInL1DefineKey] = "1";
     }
+    if (use_row_stats) {
+        defines[kUseRowStatsDefineKey] = "1";
+    }
 
     // setup defines for reduce
     // Compute kernel does not compile without these defines
@@ -258,6 +266,10 @@ CrossEntropyBackwardProgramFactory::cached_program_t CrossEntropyBackwardProgram
             block_size, Wt, mask_w, target_indexes_inner_dim_size, Ht, uint32_read_page_size};
         tt::tt_metal::TensorAccessorArgs(input_buffer).append_to(reader_compile_time_args);
         tt::tt_metal::TensorAccessorArgs(target_buffer).append_to(reader_compile_time_args);
+        if (use_row_stats) {
+            tt::tt_metal::TensorAccessorArgs(tensor_args.row_max->buffer()).append_to(reader_compile_time_args);
+            tt::tt_metal::TensorAccessorArgs(tensor_args.row_recip_sum->buffer()).append_to(reader_compile_time_args);
+        }
         kernels.reader = create_reader_kernel(program, all_cores, reader_compile_time_args, defines, kReaderKernelPath);
     }
 
@@ -304,11 +316,12 @@ CrossEntropyBackwardProgramFactory::cached_program_t CrossEntropyBackwardProgram
         num_rows_per_core_group_2,
         [&](const CoreWork& work) {
             const auto& [core, core_index, num_rows, start_row, in_group_1] = work;
-            SetRuntimeArgs(
-                program,
-                kernels.reader,
-                core,
-                {input_buffer->address(), target_buffer->address(), num_rows, start_row});
+            std::vector<uint32_t> reader_args{input_buffer->address(), target_buffer->address(), num_rows, start_row};
+            if (use_row_stats) {
+                reader_args.push_back(tensor_args.row_max->buffer()->address());
+                reader_args.push_back(tensor_args.row_recip_sum->buffer()->address());
+            }
+            SetRuntimeArgs(program, kernels.reader, core, reader_args);
             SetRuntimeArgs(program, kernels.writer, core, {output_buffer->address(), num_rows, start_row});
         });
 
@@ -363,6 +376,10 @@ void CrossEntropyBackwardProgramFactory::override_runtime_arguments(
             auto& runtime_args = reader_runtime_args[core.x][core.y];
             runtime_args[kInputBufferIdx] = input_buffer->address();
             runtime_args[kTargetBufferIdx] = target_buffer->address();
+            if (tensor_args.row_max.has_value()) {
+                runtime_args[kRowMaxBufferIdx] = tensor_args.row_max->buffer()->address();
+                runtime_args[kRowRecipSumBufferIdx] = tensor_args.row_recip_sum->buffer()->address();
+            }
         }
 
         // Update output buffers for the writer kernel

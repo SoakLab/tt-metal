@@ -71,7 +71,23 @@ autograd::TensorPtr cross_entropy_loss(
                 target_shape));
     }
 
-    auto loss = ttml::metal::cross_entropy_fw(prediction->get_value(), target->get_value());
+    // The backward pass starts from the max and the exp sum of every row that the forward pass finds anyway, as
+    // FlashAttention keeps the log-sum-exp: it then reads the logits once instead of three times.
+    std::optional<ttnn::Tensor> row_max;
+    std::optional<ttnn::Tensor> row_recip_sum;
+    if (autograd::ctx().get_gradient_mode() == autograd::GradMode::ENABLED) {
+        auto row_shape = prediction_shape;
+        row_shape[-1] = 1U;
+        const auto row_stats = [&](ttnn::DataType dtype) {
+            return ttnn::create_device_tensor(
+                tt::tt_metal::TensorSpec(
+                    row_shape, tt::tt_metal::TensorLayout(dtype, ttnn::Layout::TILE, ttnn::DRAM_MEMORY_CONFIG)),
+                &autograd::ctx().get_device());
+        };
+        row_max = row_stats(ttnn::DataType::BFLOAT16);
+        row_recip_sum = row_stats(ttnn::DataType::FLOAT32);
+    }
+    auto loss = ttml::metal::cross_entropy_fw(prediction->get_value(), target->get_value(), row_max, row_recip_sum);
     autograd::TensorPtr out;
 
     if (reduce == ReduceType::NONE) {
@@ -88,14 +104,14 @@ autograd::TensorPtr cross_entropy_loss(
             std::nullopt,
             /* device_compute_kernel_config */ core::ComputeKernelConfig::precise());
     }
-    autograd::GradFunction grad = [target, prediction, out, reduce]() {
+    autograd::GradFunction grad = [target, prediction, out, reduce, row_max, row_recip_sum]() {
         float scaler = 1.0F;
         if (reduce == ReduceType::MEAN) {
             auto volume = target->get_value().logical_volume();
             scaler = 1.0F / static_cast<float>(volume);
         }
-        auto grad =
-            ttml::metal::cross_entropy_bw(prediction->get_value(), target->get_value(), out->get_grad(), scaler);
+        auto grad = ttml::metal::cross_entropy_bw(
+            prediction->get_value(), target->get_value(), out->get_grad(), scaler, row_max, row_recip_sum);
         prediction->add_grad(grad);
     };
 

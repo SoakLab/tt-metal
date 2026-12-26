@@ -380,11 +380,13 @@ void kernel_main() {
     copy_init(cb_input);
 
     for (uint32_t row = 0; row < num_rows_per_core; ++row) {
+#ifndef USE_ROW_STATS  // else the reader puts the forward pass's max and 1 / sum into those buffers
         find_max_value_in_row();  // find max value in each row
         reduce_max_value();       // reduce max value to cb_max_value_after_reduction
 
         calculate_sum_exp_x();  // calculate sum of exp(x - max(x))
         reduce_sum_exp_x();     // reduce sum(exp(x - max(x))), take log and push to cb_exp_sum_after_reduction
+#endif
 
         cb_wait_front(cb_exp_sum_after_reduction, onetile);  //  wait log(sum(exp(x - max(x)))
 

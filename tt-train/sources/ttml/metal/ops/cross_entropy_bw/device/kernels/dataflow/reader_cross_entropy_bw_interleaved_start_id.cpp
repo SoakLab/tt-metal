@@ -59,6 +59,19 @@ void kernel_main() {
     constexpr auto target_args = TensorAccessorArgs<input_args.next_compile_time_args_offset()>();
     const auto input_address_generator = TensorAccessor(input_args, input_address);
     const auto target_indexes_address_generator = TensorAccessor(target_args, target_address);
+#ifdef USE_ROW_STATS
+    // The statistics of the forward pass go where the compute kernel would put them itself.
+    constexpr uint32_t cb_max_value_after_reduction_idx = tt::CBIndex::c_6;
+    constexpr uint32_t cb_exp_sum_after_reduction_idx = tt::CBIndex::c_8;
+    const uint32_t row_max_address = get_arg_val<uint32_t>(runtime_args_counter++);
+    const uint32_t row_recip_sum_address = get_arg_val<uint32_t>(runtime_args_counter++);
+    constexpr auto row_max_args = TensorAccessorArgs<target_args.next_compile_time_args_offset()>();
+    constexpr auto row_recip_sum_args = TensorAccessorArgs<row_max_args.next_compile_time_args_offset()>();
+    const auto row_max_address_generator = TensorAccessor(row_max_args, row_max_address);
+    const auto row_recip_sum_address_generator = TensorAccessor(row_recip_sum_args, row_recip_sum_address);
+    const uint32_t row_max_tile_bytes = get_tile_size(cb_max_value_after_reduction_idx);
+    const uint32_t row_recip_sum_tile_bytes = get_tile_size(cb_exp_sum_after_reduction_idx);
+#endif
 
     for (uint32_t i = 0; i < num_rows_to_process; ++i) {
         // calculate the address of the first tile in the row
@@ -77,9 +90,20 @@ void kernel_main() {
         cb_push_back(cb_target_idx, onetile);  // push the tile to the back of the target buffer
 
         // read input buffer by blocks
+#ifdef USE_ROW_STATS
+        read_tiles_by_row(
+            cb_max_value_after_reduction_idx, row_max_address_generator, start_row + i, onetile, row_max_tile_bytes, onetile);
+        read_tiles_by_row(
+            cb_exp_sum_after_reduction_idx,
+            row_recip_sum_address_generator,
+            start_row + i,
+            onetile,
+            row_recip_sum_tile_bytes,
+            onetile);
+#endif
         read_full_row_tiles(cb_input_idx, input_address_generator, Wt, block_size, tile_bytes, idx);
 
-#ifndef EVERYTHING_FITS_IN_L1
+#if !defined(EVERYTHING_FITS_IN_L1) && !defined(USE_ROW_STATS)
         // read input buffer by blocks to calculate sum(exp(x - max(x))) in row
         read_full_row_tiles(cb_input_idx, input_address_generator, Wt, block_size, tile_bytes, idx);
 
