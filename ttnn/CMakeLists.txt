@@ -90,6 +90,10 @@ if(ENABLE_TTNN_SHARED_SUBLIBS)
     # This is important for development iterations in TT-NN.
     # TODO: Measure whether linker improvements (choice of linker + parallelism flags) render this obsolete.
     set(LIB_TYPE SHARED)
+elseif(WIN32)
+    # All objects in one ttnncpp.lib come to more than 4 GiB, the most a COFF
+    # library can hold (LNK1248). One static library per op stays far below.
+    set(LIB_TYPE STATIC)
 endif()
 
 add_library(ttnn_core ${LIB_TYPE})
@@ -476,3 +480,18 @@ add_subdirectory(cpp/ttnn/operations/kernel_helper_functions)
 add_subdirectory(cpp/ttnn/operations/moreh)
 add_subdirectory(cpp/ttnn/operations/transformer)
 add_subdirectory(examples)
+
+if(WIN32)
+    # The umbrella targets also hand over the objects of their ops. Those are
+    # in the static libraries already, see LIB_TYPE.
+    foreach(
+        umbrella
+        ttnn_op_operations_shared
+        ttnn_op_eltwise
+        ttnn_op_experimental_shared
+        ttnn_op_experimental_kda
+        ttnn_op_deepseek_prefill
+    )
+        set_property(TARGET ${umbrella} PROPERTY INTERFACE_SOURCES)
+    endforeach()
+endif()

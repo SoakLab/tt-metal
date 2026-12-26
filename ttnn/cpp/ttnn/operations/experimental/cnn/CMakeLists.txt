@@ -1,6 +1,6 @@
 include(sources.cmake)
 
-add_library(ttnn_op_experimental_cnn OBJECT)
+add_library(ttnn_op_experimental_cnn ${LIB_TYPE})
 add_library(TTNN::Ops::Experimental::CNN ALIAS ttnn_op_experimental_cnn)
 
 tt_reuse_precompile_headers(ttnn_op_experimental_cnn TTNN::PCHFull)
