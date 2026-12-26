@@ -40,6 +40,9 @@
 #include "program/slow_dispatch.hpp"
 #include "memory_tracking/memory_stats_shm.hpp"
 #include "memory_tracking/shm_tracking_processor.hpp"
+#ifdef _WIN32
+#include "impl/device/use_reporter.hpp"
+#endif
 #include <tt-metalium/graph_tracking.hpp>
 #include "core_coord.hpp"
 #include "device.hpp"
@@ -180,6 +183,12 @@ void Device::update_smc_dispatch_telemetry_for_fast_dispatch(
         cq_id);
 
     smc_dispatch_telemetry_control_.cq_dispatch_core_coords[cq_id] = coords;
+#ifdef _WIN32
+    if (use_reporter_) {
+        use_reporter_->watch(
+            cq_id, coords.dispatch_s_xy, smc_dispatch_telemetry_control_.dispatch_telemetry_addr);
+    }
+#endif
     write_smc_dispatch_telemetry_control(*tt_device, smc_dispatch_telemetry_control_);
 }
 
@@ -661,6 +670,16 @@ bool Device::initialize(
     this->initialized_ = true;
     this->initialize_smc_dispatch_telemetry_control();
 
+#ifdef _WIN32
+    if (context_->get_cluster().get_target_device_type() == tt::TargetDevice::Silicon) {
+        auto* chip = context_->get_cluster().get_driver()->get_chip(this->id_);
+        auto* tt_device = chip == nullptr ? nullptr : chip->get_tt_device();
+        if (tt_device != nullptr) {
+            use_reporter_ = std::make_unique<UseReporter>(*tt_device, shm_stats_provider_.get());
+        }
+    }
+#endif
+
     return true;
 }
 
@@ -669,6 +688,10 @@ bool Device::close() {
     if (not this->initialized_) {
         TT_THROW("Cannot close device {} that has not been initialized!", this->id_);
     }
+
+#ifdef _WIN32
+    use_reporter_.reset();
+#endif
 
     this->invalidate_smc_dispatch_telemetry_control();
 

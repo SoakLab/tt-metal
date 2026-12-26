@@ -278,6 +278,9 @@ private:
 
     // Shared memory statistics provider (for real-time memory monitoring)
     std::unique_ptr<class SharedMemoryStatsProvider> shm_stats_provider_;
+#ifdef _WIN32
+    std::unique_ptr<class UseReporter> use_reporter_;  // reads shm_stats_provider_, so it goes first
+#endif
 
     // Program tracking for CB memory reporting
     std::unordered_set<detail::ProgramImpl*> active_programs_;
