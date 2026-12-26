@@ -6,6 +6,9 @@
 #include <core/ttnn_all_includes.hpp>
 
 namespace ttml::ttnn_fixed {
+// The whole compute grid of a's device, or none if ttnn's matmul config model picks the program config
+std::optional<ttnn::CoreGrid> matmul_core_grid(const ttnn::Tensor& a);
+
 ttnn::Tensor matmul(
     const ttnn::Tensor& a,
     const ttnn::Tensor& b,

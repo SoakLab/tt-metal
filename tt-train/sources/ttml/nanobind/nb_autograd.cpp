@@ -29,6 +29,30 @@
 #include "ttnn/distributed/distributed_tensor.hpp"
 #include "ttnn/tensor/tensor.hpp"
 
+namespace {
+// Whether a NumPy array is the causal attention mask [1, 1, T, T] of ones on and below the diagonal and zeros above
+template <typename T>
+bool is_causal_mask(const nb::ndarray<nb::numpy>& a) {
+    const auto* data = static_cast<const T*>(a.data());  // strides count elements
+    const int64_t rows = a.shape(2);
+    for (int64_t i = 0; i < rows; ++i) {
+        for (int64_t j = 0; j < rows; ++j) {
+            if (data[i * a.stride(2) + j * a.stride(3)] != (j <= i ? T(1) : T(0))) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool is_causal_mask(const nb::ndarray<nb::numpy>& a) {
+    if (a.ndim() != 4 || a.shape(0) != 1 || a.shape(1) != 1 || a.shape(2) != a.shape(3)) {
+        return false;
+    }
+    return a.dtype() == nb::dtype<float>() && is_causal_mask<float>(a);
+}
+}  // namespace
+
 namespace ttml::nanobind::autograd {
 using namespace ttml::autograd;
 
@@ -111,6 +135,10 @@ void py_module(nb::module_& m) {
 
         py_tensor.def("is_grad_initialized", &Tensor::is_grad_initialized, "Check if gradient is initialized");
         py_tensor.def(
+            "is_causal_mask",
+            &Tensor::is_causal_mask,
+            "Whether the value is known to be the causal attention mask, which attention computes in its causal mode");
+        py_tensor.def(
             "assign",
             [](const TensorPtr& self, const TensorPtr& other) {
                 self->assign(other->get_value(PreferredPrecision::NATIVE));
@@ -122,7 +150,13 @@ void py_module(nb::module_& m) {
                tt::tt_metal::Layout layout,
                std::optional<tt::tt_metal::DataType> new_type,
                ttnn::distributed::TensorToMesh* mapper) {
-                return create_tensor(ttml::nanobind::util::make_metal_tensor(numpy_tensor, layout, new_type, mapper));
+                auto tensor =
+                    create_tensor(ttml::nanobind::util::make_metal_tensor(numpy_tensor, layout, new_type, mapper));
+                // A mapper may give every device a different part of the array.
+                if (mapper == nullptr && is_causal_mask(numpy_tensor)) {
+                    tensor->mark_causal_mask();
+                }
+                return tensor;
             },
             nb::arg("numpy_tensor"),
             nb::arg("layout") = tt::tt_metal::Layout::TILE,

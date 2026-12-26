@@ -111,11 +111,21 @@ void print_tensor_stats(const autograd::TensorPtr& tensor, const std::string& na
 }
 
 void Tensor::set_value(const ttnn::Tensor& value) {
+    m_causal_mask = false;
     m_value.set_tensor(value);
 }
 
 void Tensor::assign(const ttnn::Tensor& value) {
+    m_causal_mask = false;
     m_value.assign(value);
+}
+
+void Tensor::mark_causal_mask() {
+    m_causal_mask = true;
+}
+
+bool Tensor::is_causal_mask() const {
+    return m_causal_mask;
 }
 
 void Tensor::set_grad(const ttnn::Tensor& grad) {
@@ -145,6 +155,7 @@ const ttnn::Tensor& Tensor::get_value(PreferredPrecision preferred_precision) co
 }
 
 MutableTensorView Tensor::get_value_for_update(PreferredPrecision precision) {
+    m_causal_mask = false;
     return m_value.get_value_for_update(precision);
 }
 

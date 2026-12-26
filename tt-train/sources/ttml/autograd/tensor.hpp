@@ -18,6 +18,7 @@ private:
     AutocastTensor m_value;
     ttnn::Tensor m_grad;
     bool m_requires_grad = false;
+    bool m_causal_mask = false;
     std::optional<NodeId> m_node_id;
 
 public:
@@ -51,6 +52,11 @@ public:
     void backward(bool retain_graph = false);
 
     bool is_grad_initialized() const;
+
+    // A value known to be the causal attention mask [1, 1, T, T]: 1 on and below the diagonal, 0 above. Attention takes
+    // it as its causal mode, which computes only the blocks on and below the diagonal. A new value clears the mark.
+    void mark_causal_mask();
+    bool is_causal_mask() const;
 
 private:
     void try_init_grad(bool init_ones = false);

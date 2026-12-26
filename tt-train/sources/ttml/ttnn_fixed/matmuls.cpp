@@ -7,15 +7,17 @@
 #include "core/compute_kernel_config.hpp"
 
 namespace ttml::ttnn_fixed {
+std::optional<ttnn::CoreGrid> matmul_core_grid(const ttnn::Tensor& a) {
+    const auto grid_size = a.device()->compute_with_storage_grid_size();
+    return ttnn::CoreGrid(grid_size.x, grid_size.y);
+}
+
 ttnn::Tensor matmul(
     const ttnn::Tensor& a,
     const ttnn::Tensor& b,
     bool transpose_a,
     bool transpose_b,
     std::optional<ttnn::Tensor> output_tensor) {
-    const auto grid_size = a.device()->compute_with_storage_grid_size();
-    auto core_grid = std::make_optional<ttnn::CoreGrid>(grid_size.x, grid_size.y);
-
     return ttnn::matmul(
         a,
         b,
@@ -27,7 +29,7 @@ ttnn::Tensor matmul(
         /* activation */ std::nullopt,
         /* compute_kernel_config */
         ttml::core::ComputeKernelConfig::matmul(),
-        /* core_grid */ core_grid,
+        /* core_grid */ matmul_core_grid(a),
         /* output_tile */ std::nullopt,
         /* optional_output_tensor */ std::move(output_tensor));
 }

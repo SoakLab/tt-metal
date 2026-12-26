@@ -186,8 +186,8 @@ def test_training_loop(sample_data):
         py_opt.step()
 
         # Both should produce valid losses
-        cpp_loss_val = float(cpp_loss.to_numpy(ttnn.DataType.FLOAT32))
-        py_loss_val = float(py_loss.to_numpy(ttnn.DataType.FLOAT32))
+        cpp_loss_val = cpp_loss.to_numpy(ttnn.DataType.FLOAT32).item()
+        py_loss_val = py_loss.to_numpy(ttnn.DataType.FLOAT32).item()
 
         assert np.isfinite(cpp_loss_val), f"C++ loss is not finite at step {step}"
         assert np.isfinite(py_loss_val), f"Python loss is not finite at step {step}"

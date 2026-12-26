@@ -249,7 +249,12 @@ autograd::TensorPtr scaled_dot_product_attention(
     // Kernels support (1, 1, S, S) mask shape - same mask for all batches/heads
     std::optional<ttnn::Tensor> mask_tensor = std::nullopt;
     ttml::metal::AttentionMaskType mask_type = ttml::metal::AttentionMaskType::Causal;
-    if (mask.has_value() && mask.value()) {
+    // A mask known to be causal, of the size of the scores, is the causal mode: half of the blocks are not computed.
+    const auto seq_len = query->get_value().logical_shape()[-2];
+    const bool known_causal = mask.has_value() && mask.value() && mask.value()->is_causal_mask() &&
+                              mask.value()->get_value().logical_shape()[-1] == seq_len &&
+                              key->get_value().logical_shape()[-2] == seq_len;
+    if (mask.has_value() && mask.value() && !known_causal) {
         mask_tensor = mask.value()->get_value();
         mask_type = ttml::metal::AttentionMaskType::Arbitrary;
     }
