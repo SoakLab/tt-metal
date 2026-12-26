@@ -40,6 +40,7 @@
 #include <umd/device/cluster_descriptor.hpp>
 #include <umd/device/firmware/firmware_utils.hpp>
 #include <umd/device/simulation/simulation_chip.hpp>
+#include <umd/device/tt_device/tt_device.hpp>
 #include <umd/device/pcie/pci_device.hpp>
 #include <umd/device/types/arch.hpp>
 #include <umd/device/types/cluster_descriptor_types.hpp>
@@ -455,7 +456,12 @@ void Cluster::get_metal_desc_from_tt_desc() {
         if (emulator_model != nullptr) {
             dram_view_size_limit = emulator_model->dram_size_per_channel;
         }
-        metal_SocDescriptor sdesc(umd_soc, this->get_cluster_desc()->get_board_type(id), dram_view_size_limit);
+        metal_SocDescriptor sdesc(
+            umd_soc,
+            this->get_cluster_desc()->get_board_type(id),
+            this->target_type_ == TargetDevice::Silicon ? read_mrisc_noc2axi_ports(this->driver_->get_tt_device(id))
+                                                        : std::nullopt,
+            dram_view_size_limit);
         if (dram_view_size_limit.has_value()) {
             log_info(
                 tt::LogDevice,
