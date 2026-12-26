@@ -574,8 +574,8 @@ int main(int argc, char* argv[]) {
                             program,
                             reader_id,
                             core,
-                            {src0_dram->address(),
-                             src1_dram->address(),
+                            {static_cast<uint32_t>(src0_dram->address()),
+                             static_cast<uint32_t>(src1_dram->address()),
                              Kt,
                              Nt,
                              effective_offset,
@@ -586,7 +586,7 @@ int main(int argc, char* argv[]) {
 
                         tt_metal::SetRuntimeArgs(
                             program, writer_id, core,
-                            {dst_dram->address(), work_per_core, effective_offset, num_iterations,
+                            {static_cast<uint32_t>(dst_dram->address()), work_per_core, effective_offset, num_iterations,
                              write_repeats, blocks_per_row, Nt, total_output_blocks});
 
                         tt_metal::SetRuntimeArgs(
@@ -697,8 +697,8 @@ int main(int argc, char* argv[]) {
             fmt::print("Test Passed\n");
 
             summary_reports.push_back(RunReport{
-                .grid_x = core_grid.x,
-                .grid_y = core_grid.y,
+                .grid_x = static_cast<uint32_t>(core_grid.x),
+                .grid_y = static_cast<uint32_t>(core_grid.y),
                 .active_cores = num_cores,
                 .blocks_per_core = blocks_per_core_str,
                 .elapsed_s = elapsed_s,

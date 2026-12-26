@@ -225,7 +225,7 @@ int main(int argc, char** argv) {
     EnqueueWriteMeshBuffer(cq, b, b_data, false);
 
     // Setup arguments and run the program.
-    SetRuntimeArgs(program, compute, cores, {num_tiles_per_core});
+    SetRuntimeArgs(program, compute, cores, {static_cast<uint32_t>(num_tiles_per_core)});
     workload.add_program(device_range, std::move(program));
     distributed::EnqueueMeshWorkload(cq, workload, false);
 
