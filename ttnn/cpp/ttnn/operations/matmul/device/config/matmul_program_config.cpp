@@ -1322,8 +1322,13 @@ MatmulProgramConfig create_simple_matmul_program_config(
                 }
             }
             if (all_dram_interleaved) {
-                in0_block_w = !transpose_mcast ? (Kt % num_cores_x == 0 ? Kt / num_cores_x : 1)
-                                               : (Kt % num_cores_x == 0 ? Kt / num_cores_y : 1);
+                // The widest slice of K up to one core's share that divides Kt, as the factory needs.
+                // With 13 cores in a row (Blackhole), Kt / 13 is no whole number for the usual sizes;
+                // falling back to 1 there would send and accumulate one tile column at a time.
+                in0_block_w = tt::div_up(Kt, transpose_mcast ? num_cores_y : num_cores_x);
+                while (Kt % in0_block_w != 0) {
+                    in0_block_w--;
+                }
                 per_core_M = !transpose_mcast ? tt::div_up(Mt, num_cores_y) : tt::div_up(Mt, num_cores_x);
                 per_core_N = !transpose_mcast ? tt::div_up(Nt, num_cores_x) : tt::div_up(Nt, num_cores_y);
 
