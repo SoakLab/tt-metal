@@ -4,8 +4,9 @@
 // them instead of once per row. For long sequences the one-row kernel is bound by those reads (S/32 times K and V).
 //
 // Per row the running max, exp sum and P V sum live in pairs of CBs, one for the previous K chunk and one for the
-// current one, ROWS_PER_PASS entries each, read by row index; the chunk's own exp sum and P V go to scratch CBs and
-// are merged as cur = prev * exp(prev_max - cur_max) + chunk. After the last chunk every row is normalized in order.
+// current one, ROWS_PER_PASS entries each, read by row index. The chunk's own exp sum and P V are packed into the
+// row's reserved slots of the current CB, and prev * exp(prev_max - cur_max) is added to them with the packer's L1
+// accumulation before they are pushed. After the last chunk every row is normalized in order.
 
 #include <api/compute/cb_api.h>
 #include <api/compute/pack.h>
@@ -68,8 +69,6 @@ constexpr uint32_t cb_prev_mm_out = tt::CBIndex::c_13;
 constexpr uint32_t cb_cur_mm_out = tt::CBIndex::c_14;
 constexpr uint32_t cb_output = tt::CBIndex::c_15;
 constexpr uint32_t cb_sum_exp_reduce = tt::CBIndex::c_16;  // SrcB of the row-reducing matmul
-constexpr uint32_t cb_chunk_sum_exp = tt::CBIndex::c_17;   // a row's exp sum over the current chunk
-constexpr uint32_t cb_chunk_mm_out = tt::CBIndex::c_18;    // a row's P V over the current chunk
 constexpr uint32_t cb_row_sum = tt::CBIndex::c_19;         // a row's reduced exp sum, then 1 / it
 
 // Scores of row r against the current K chunk, masked with the row's mask tiles, into cb_attention_weights
@@ -122,8 +121,8 @@ void row_max(uint32_t r, uint32_t cb_prev, uint32_t cb_cur, bool with_prev) {
     cb_push_back(cb_cur, onetile);
 }
 
-// exp(scale * (score - max)) in place, and the row's exp sum over the chunk appended to cb_sum (per column; the
-// columns are added up at the end)
+// exp(scale * (score - max)) in place, and the row's exp sum over the chunk into the next slot of cb_sum (per column;
+// the columns are added up at the end). The slot is reserved but not pushed: row_merge_into adds the previous chunks.
 void row_exp_and_sum(uint32_t r, uint32_t cb_cur_max_now, uint32_t cb_sum) {
     cb_wait_front(cb_attention_weights, Sk_chunk_t);
     cb_wait_front(cb_cur_max_now, r + 1U);
@@ -155,7 +154,6 @@ void row_exp_and_sum(uint32_t r, uint32_t cb_cur_max_now, uint32_t cb_sum) {
         }
         pack_reconfig_l1_acc(false);
     }
-    cb_push_back(cb_sum, onetile);
     tile_regs_release();
 }
 
@@ -177,33 +175,57 @@ void row_max_diff(uint32_t r, uint32_t cb_prev, uint32_t cb_cur) {
     cb_push_back(cb_exp_max_diff, onetile);
 }
 
-// cur = prev[index] * exp_max_diff + chunk, for `tiles` tiles, in FP32 DST with the SFPU (all three are unpacked to
-// DST); appended to cb_cur, the chunk tiles popped
-void row_merge(uint32_t cb_prev, uint32_t prev_index, uint32_t cb_chunk, uint32_t cb_cur, uint32_t tiles) {
-    cb_wait_front(cb_chunk, tiles);
+// P V of the row's chunk into the `vWt` reserved, not yet pushed, slots of cb_out
+void row_pv(uint32_t cb_out) {
+    cb_wait_front(cb_attention_weights, Sk_chunk_t);
+    cb_wait_front(cb_value, Sk_chunk_t * vWt);
+    cb_reserve_back(cb_out, vWt);
+    reconfig_data_format(cb_value, cb_attention_weights);
+    pack_reconfig_data_format(cb_out);
+    matmul_block_init(cb_attention_weights, cb_value, 0, pv_block_size, 1, Sk_chunk_t);
+    for (uint32_t tile_idx = 0; tile_idx < vWt; tile_idx += pv_block_size) {
+        tile_regs_acquire();
+        for (uint32_t k = 0; k < Sk_chunk_t; ++k) {
+            matmul_block(cb_attention_weights, cb_value, k, k * vWt + tile_idx, 0, 0, pv_block_size, 1, Sk_chunk_t);
+        }
+        tile_regs_commit();
+        tile_regs_wait();
+        for (uint32_t b = 0; b < pv_block_size; ++b) {
+            pack_tile</* out_of_order */ true>(b, cb_out, tile_idx + b);
+        }
+        tile_regs_release();
+    }
+}
+
+// cb_cur's `tiles` reserved slots, which hold the chunk's sums, += prev[index] * exp_max_diff, with the packer's L1
+// accumulation in FP32 (prev is unpacked to DST, the product taken with the SFPU); then pushed
+void row_merge_into(uint32_t cb_prev, uint32_t prev_index, uint32_t cb_cur, uint32_t tiles) {
     cb_wait_front(cb_exp_max_diff, onetile);
-    cb_reserve_back(cb_cur, tiles);
     pack_reconfig_data_format(cb_cur);
-    for (uint32_t t = 0; t < tiles; ++t) {
+    pack_reconfig_l1_acc(true);
+    for (uint32_t t = 0; t < tiles; t += block_size) {
+        const uint32_t n = tiles - t < block_size ? tiles - t : block_size;
         tile_regs_acquire();
         reconfig_data_format(cb_prev, cb_prev);
         copy_init(cb_prev);
-        copy_tile(cb_prev, prev_index + t, 0);
+        for (uint32_t b = 0; b < n; ++b) {
+            copy_tile(cb_prev, prev_index + t + b, b);
+        }
         init_unary_bcast_col(cb_exp_max_diff);
-        unary_bcast<BroadcastType::COL>(cb_exp_max_diff, 0, 1);
+        unary_bcast<BroadcastType::COL>(cb_exp_max_diff, 0, n);
         mul_binary_tile_init();
-        mul_binary_tile(0, 1, 0);
-        copy_init(cb_chunk);
-        copy_tile(cb_chunk, t, 1);
-        add_binary_tile_init();
-        add_binary_tile(0, 1, 0);
+        for (uint32_t b = 0; b < n; ++b) {
+            mul_binary_tile(b, n, b);
+        }
         tile_regs_commit();
         tile_regs_wait();
-        pack_tile(0, cb_cur);
+        for (uint32_t b = 0; b < n; ++b) {
+            pack_tile</* out_of_order */ true>(b, cb_cur, t + b);
+        }
         tile_regs_release();
     }
+    pack_reconfig_l1_acc(false);
     cb_push_back(cb_cur, tiles);
-    cb_pop_front(cb_chunk, tiles);
 }
 
 // Row r's output (P V sum / exp sum) into cb_output, and its logsumexp into cb_intermediates
@@ -314,14 +336,16 @@ void process_pass() {
         for (uint32_t r = 0; r < rows; ++r) {
             row_scores(r);
             row_max(r, prev_max, cur_max, !first);
-            row_exp_and_sum(r, cur_max, first ? cur_sum : cb_chunk_sum_exp);
-            matmul_qk_by_v<Sk_chunk_t>(
-                vWt, pv_block_size, cb_attention_weights, cb_value, first ? cur_mm_out : cb_chunk_mm_out);
+            row_exp_and_sum(r, cur_max, cur_sum);
+            row_pv(cur_mm_out);
             cb_pop_front(cb_attention_weights, Sk_chunk_t);
-            if (!first) {
+            if (first) {
+                cb_push_back(cur_sum, onetile);
+                cb_push_back(cur_mm_out, vWt);
+            } else {
                 row_max_diff(r, prev_max, cur_max);
-                row_merge(prev_sum, r, cb_chunk_sum_exp, cur_sum, onetile);
-                row_merge(prev_mm_out, r * vWt, cb_chunk_mm_out, cur_mm_out, vWt);
+                row_merge_into(prev_sum, r, cur_sum, onetile);
+                row_merge_into(prev_mm_out, r * vWt, cur_mm_out, vWt);
                 cb_pop_front(cb_exp_max_diff, onetile);
             }
         }

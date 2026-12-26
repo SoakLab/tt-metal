@@ -57,9 +57,7 @@ constexpr auto kCurMmOutCbIndex = tt::CBIndex::c_14;     // used for holding cur
 constexpr auto kOutputCbIndex = tt::CBIndex::c_15;
 // The row sum of exp as SrcB of the row-reducing matmul: the sum buffers themselves are unpacked to DST
 constexpr auto kSumExpReduceCbIndex = tt::CBIndex::c_16;
-// Rows kernel only: a row's exp sum and P V over the current K chunk, and its reduced exp sum
-constexpr auto kChunkSumExpCbIndex = tt::CBIndex::c_17;
-constexpr auto kChunkMmOutCbIndex = tt::CBIndex::c_18;
+// Rows kernel only: a row's reduced exp sum, then 1 / it
 constexpr auto kRowSumCbIndex = tt::CBIndex::c_19;
 
 constexpr uint32_t kNumScalerTiles = 1U;
@@ -465,10 +463,6 @@ SDPAForwardProgramFactory::cached_program_t SDPAForwardProgramFactory::create(
 
     if (rows_kernel) {
         create_circular_buffer(
-            program, all_cores, kChunkSumExpCbIndex, precise_data_format, float32_single_tile_size_bytes, 1U);
-        create_circular_buffer(
-            program, all_cores, kChunkMmOutCbIndex, precise_data_format, float32_single_tile_size_bytes, vWt);
-        create_circular_buffer(
             program, all_cores, kRowSumCbIndex, precise_data_format, float32_single_tile_size_bytes, 1U);
     }
 
@@ -600,8 +594,6 @@ SDPAForwardProgramFactory::cached_program_t SDPAForwardProgramFactory::create(
         mode[kCurMmOutCbIndex] = tt::tt_metal::UnpackToDestMode::UnpackToDestFp32;
         mode[kPrevSumExpCbIndex] = tt::tt_metal::UnpackToDestMode::UnpackToDestFp32;
         mode[kCurSumExpCbIndex] = tt::tt_metal::UnpackToDestMode::UnpackToDestFp32;
-        mode[kChunkSumExpCbIndex] = tt::tt_metal::UnpackToDestMode::UnpackToDestFp32;
-        mode[kChunkMmOutCbIndex] = tt::tt_metal::UnpackToDestMode::UnpackToDestFp32;
         mode[kRowSumCbIndex] = tt::tt_metal::UnpackToDestMode::UnpackToDestFp32;
         return mode;
     };
