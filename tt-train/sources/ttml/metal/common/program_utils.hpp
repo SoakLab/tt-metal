@@ -6,6 +6,9 @@
 
 #include <bit>
 #include <cstdint>
+#include <cstdlib>
+#include <optional>
+#include <string>
 #include <type_traits>
 
 #include "metal/ttnn_all_includes.hpp"
@@ -111,6 +114,33 @@ inline tt::tt_metal::KernelHandle create_compute_kernel(
 }
 
 namespace ttml::metal {
+
+// Math fidelity of the fused attention kernels: HiFi3 on Wormhole (TT #38306: HiFi4 + fp32_dest_acc + matmul_block
+// corrupts FP32 dest accumulation), HiFi4 on Blackhole. TTML_SDPA_FIDELITY=LoFi|HiFi2|HiFi3|HiFi4 overrides it, for
+// measurements; it is read once and is not part of the program cache key.
+inline tt::tt_metal::MathFidelity sdpa_math_fidelity(tt::ARCH arch) {
+    static const std::optional<tt::tt_metal::MathFidelity> chosen = []() -> std::optional<tt::tt_metal::MathFidelity> {
+        const char* text = std::getenv("TTML_SDPA_FIDELITY");
+        if (text == nullptr) {
+            return std::nullopt;
+        }
+        const std::string name(text);
+        if (name == "LoFi") {
+            return tt::tt_metal::MathFidelity::LoFi;
+        }
+        if (name == "HiFi2") {
+            return tt::tt_metal::MathFidelity::HiFi2;
+        }
+        if (name == "HiFi3") {
+            return tt::tt_metal::MathFidelity::HiFi3;
+        }
+        return tt::tt_metal::MathFidelity::HiFi4;
+    }();
+    if (chosen.has_value()) {
+        return *chosen;
+    }
+    return arch == tt::ARCH::WORMHOLE_B0 ? tt::tt_metal::MathFidelity::HiFi3 : tt::tt_metal::MathFidelity::HiFi4;
+}
 
 // One core's share of the work, as handed out by for_each_core_with_work.
 struct CoreWork {

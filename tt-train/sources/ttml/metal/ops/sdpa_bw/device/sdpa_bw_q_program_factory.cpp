@@ -410,8 +410,7 @@ SDPABackwardQProgramFactory::cached_program_t SDPABackwardQProgramFactory::creat
 
     // Per-arch math fidelity. Wormhole has HW bug TT #38306: HiFi4 + fp32_dest_acc + matmul_block
     // corrupts FP32 dest accumulation, so we use HiFi3 there. Blackhole is unaffected and uses HiFi4.
-    const auto math_fidelity = (device->arch() == tt::ARCH::WORMHOLE_B0) ? tt::tt_metal::MathFidelity::HiFi3
-                                                                         : tt::tt_metal::MathFidelity::HiFi4;
+    const auto math_fidelity = sdpa_math_fidelity(device->arch());
 
     SDPABackwardQKernels kernels;
 
