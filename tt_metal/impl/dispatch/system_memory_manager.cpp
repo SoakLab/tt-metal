@@ -106,11 +106,24 @@ void loop_and_wait_with_timeout(
             std::this_thread::yield();
         }
     } else {
+#ifdef _WIN32
+        // The completion queue lies in host memory, which never changes again once the device has lost its power
+        // (sleep of the PC) or was reset. So now and then read from the device itself: that throws if it is gone.
+        auto last_device_read = std::chrono::steady_clock::now();
+        uint32_t polls = 0;
+#endif
         do {
             if (exit_condition != nullptr && exit_condition->load(std::memory_order_acquire)) {
                 break;
             }
             func_body();
+#ifdef _WIN32
+            if ((++polls & 0x3ff) == 0 &&
+                std::chrono::steady_clock::now() - last_device_read >= std::chrono::seconds(1)) {
+                get_progress();
+                last_device_read = std::chrono::steady_clock::now();
+            }
+#endif
         } while (wait_condition());
     }
 }
