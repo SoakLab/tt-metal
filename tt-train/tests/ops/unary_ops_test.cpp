@@ -5,7 +5,6 @@
 #include "ops/unary_ops.hpp"
 
 #include <gtest/gtest.h>
-#include <sys/random.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -34,23 +33,9 @@ void load_random_data_from_os(std::span<float> data) {
     // Get writable bytes from the float span
     auto float_bytes = std::as_writable_bytes(data);
 
-    // Use getrandom to fill with random bytes from OS
-    std::size_t total_read = 0;
-
-    while (total_read < float_bytes.size()) {
-        const auto remaining_bytes = float_bytes.subspan(total_read);
-        // getrandom expects void* and size_t - std::byte* can be safely cast to void*
-        const auto bytes_read = getrandom(static_cast<void*>(remaining_bytes.data()), remaining_bytes.size(), 0);
-
-        if (bytes_read < 0) {
-            // Fallback to std::random_device if getrandom fails
-            std::random_device rd;
-            std::uniform_int_distribution<std::uint8_t> dist;
-            std::ranges::generate(remaining_bytes, [&]() { return static_cast<std::byte>(dist(rd)); });
-            break;
-        }
-        total_read += static_cast<std::size_t>(bytes_read);
-    }
+    std::random_device rd;
+    std::uniform_int_distribution<int> dist(0, 255);
+    std::ranges::generate(float_bytes, [&]() { return static_cast<std::byte>(dist(rd)); });
 
     // Convert random bytes to floats in range [-1.0, 1.0]
     // Use std::as_bytes to safely reinterpret as uint32_t values
@@ -196,7 +181,7 @@ TEST_F(UnaryOpsTest, Silu) {
     auto H = 20;
     auto W = 5;
 
-    // Load random data from OS using getrandom and copy into tensor
+    // Load random data from the OS and copy into tensor
     xt::xarray<float> a = xt::empty<float>({N, C, H, W});
     load_random_data_from_os(std::span{a.data(), a.size()});
 
@@ -242,7 +227,7 @@ TEST_F(UnaryOpsTest, Gelu) {
     auto H = 20;
     auto W = 5;
 
-    // Load random data from OS using getrandom and copy into tensor
+    // Load random data from the OS and copy into tensor
     xt::xarray<float> data = xt::empty<float>({N, C, H, W});
     load_random_data_from_os(std::span{data.data(), data.size()});
 
@@ -262,7 +247,7 @@ TEST_F(UnaryOpsTest, GeluTanh) {
     auto H = 20;
     auto W = 5;
 
-    // Load random data from OS using getrandom and copy into tensor
+    // Load random data from the OS and copy into tensor
     xt::xarray<float> data = xt::empty<float>({N, C, H, W});
     load_random_data_from_os(std::span{data.data(), data.size()});
 

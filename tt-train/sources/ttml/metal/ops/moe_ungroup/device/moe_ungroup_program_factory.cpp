@@ -210,8 +210,8 @@ MoeUngroupProgramFactory::cached_program_t MoeUngroupProgramFactory::create(
         tiles_per_chunk,            // 2
         e_local,                    // 3
         num_total_cores,            // 4
-        lead_virt.x,                // 5
-        lead_virt.y,                // 6
+        static_cast<uint32_t>(lead_virt.x),                // 5
+        static_cast<uint32_t>(lead_virt.y),                // 6
         up_sem_id,                  // 7
         down_sem_id,                // 8
         brisc_done_sem_id,          // 9

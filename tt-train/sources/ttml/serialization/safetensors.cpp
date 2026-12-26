@@ -14,17 +14,103 @@
 
 #include "fmt/format.h"
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 // POSIX mmap
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 #include <tt_stl/cleanup.hpp>
 
 #include "safetensors.hpp"
 
 namespace ttml::serialization {
+namespace {
+// A file mapped into memory for reading. An empty file has no mapping, and data() is null.
+class MappedFile {
+public:
+#ifdef _WIN32
+    explicit MappedFile(const std::filesystem::path& path) {
+        const auto check = [&path](bool ok, const char* what) {
+            if (!ok) {
+                throw std::system_error(
+                    static_cast<int>(::GetLastError()),
+                    std::system_category(),
+                    fmt::format("{} failed: {}", what, path.string()));
+            }
+        };
+        HANDLE file = ::CreateFileW(
+            path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        check(file != INVALID_HANDLE_VALUE, "CreateFile");
+        auto close_file = ttsl::make_cleanup([file]() { ::CloseHandle(file); });
+        LARGE_INTEGER size{};
+        check(::GetFileSizeEx(file, &size), "GetFileSizeEx");
+        size_ = static_cast<size_t>(size.QuadPart);
+        if (size_ == 0) {
+            return;
+        }
+        // The view keeps the mapping, and the mapping keeps the file.
+        HANDLE mapping = ::CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
+        check(mapping != nullptr, "CreateFileMapping");
+        auto close_mapping = ttsl::make_cleanup([mapping]() { ::CloseHandle(mapping); });
+        data_ = ::MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
+        check(data_ != nullptr, "MapViewOfFile");
+    }
+    ~MappedFile() {
+        if (data_ != nullptr) {
+            ::UnmapViewOfFile(data_);
+        }
+    }
+#else
+    explicit MappedFile(const std::filesystem::path& path) {
+        auto fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0) {
+            throw std::runtime_error(fmt::format("open failed: {}: {}", path.string(), std::strerror(errno)));
+        }
+        auto close_file = ttsl::make_cleanup([fd]() { ::close(fd); });
+        struct stat st{};
+        if (fstat(fd, &st) != 0) {
+            throw std::system_error(errno, std::generic_category(), "fstat");
+        }
+        size_ = static_cast<size_t>(st.st_size);
+        if (size_ == 0) {
+            return;
+        }
+        auto* map = mmap(nullptr, size_, PROT_READ, MAP_PRIVATE, fd, 0);
+        if (map == MAP_FAILED) {
+            throw std::runtime_error(fmt::format("mmap failed: {}", std::strerror(errno)));
+        }
+        data_ = map;
+    }
+    ~MappedFile() {
+        if (data_ != nullptr) {
+            munmap(data_, size_);
+        }
+    }
+#endif
+    MappedFile(const MappedFile&) = delete;
+    MappedFile& operator=(const MappedFile&) = delete;
+
+    const unsigned char* data() const {
+        return static_cast<const unsigned char*>(data_);
+    }
+    size_t size() const {
+        return size_;
+    }
+
+private:
+    void* data_ = nullptr;
+    size_t size_ = 0;
+};
+}  // namespace
+
 uint64_t le64(const unsigned char* p) {
     // little-endian decode (portable)
     uint64_t v = 0;
@@ -37,28 +123,14 @@ void SafetensorSerialization::visit_safetensors_file(const std::filesystem::path
         throw std::runtime_error("file does not exist: " + path.string());
     }
 
-    auto fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd < 0) {
-        throw std::runtime_error(fmt::format("open failed: {}: {}", path.string(), std::strerror(errno)));
-    }
-    auto _1 = ttsl::make_cleanup([fd]() { ::close(fd); });
-    struct stat st{};
-    if (fstat(fd, &st) != 0) {
-        throw std::system_error(errno, std::generic_category(), "fstat");
-    }
-    const size_t file_size = size_t(st.st_size);
+    const MappedFile file(path);
+    const size_t file_size = file.size();
     constexpr size_t header_size = 8;
     if (file_size < header_size) {
         throw std::runtime_error("file too small for safetensors");
     }
 
-    auto map = mmap(nullptr, file_size, PROT_READ, MAP_PRIVATE, fd, 0);
-    if (map == MAP_FAILED) {
-        throw std::runtime_error(fmt::format("mmap failed: {}", std::strerror(errno)));
-    }
-    auto _2 = ttsl::make_cleanup([map, file_size]() { munmap(map, file_size); });
-
-    auto* base = reinterpret_cast<const unsigned char*>(map);
+    const auto* base = file.data();
 
     const uint64_t header_len = le64(base);
     if (header_size + header_len > file_size) {

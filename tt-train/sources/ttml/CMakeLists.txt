@@ -267,7 +267,13 @@ include(flatbuffers)
 
 add_library(ttml STATIC ${SOURCES})
 
-target_include_directories(ttml PUBLIC ${PROJECT_SOURCE_DIR})
+target_include_directories(
+    ttml
+    PUBLIC
+        ${PROJECT_SOURCE_DIR}
+        # MSVC only, as for ttnn: the experimental/ccl op headers include <tt_metal/impl/...>.
+        "$<$<CXX_COMPILER_ID:MSVC>:${CMAKE_SOURCE_DIR}>"
+)
 
 find_package(
     Python3
@@ -299,17 +305,13 @@ target_compile_definitions(
 target_compile_options(
     ttml
     PRIVATE
-        -Wdeprecated-declarations
-        -Wno-error=deprecated-declarations
+        "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wdeprecated-declarations;-Wno-error=deprecated-declarations>"
 )
 
 target_link_libraries(
     ttml
     PUBLIC
-        dl
-        z
-        pthread
-        atomic
+        "$<$<NOT:$<PLATFORM_ID:Windows>>:dl;z;pthread;atomic>"
         TT::Metalium
         TTNN::TTNN
         Python3::Python
@@ -364,7 +366,9 @@ message(STATUS "xtl_SOURCE_DIR: ${xtl_SOURCE_DIR}")
 message(STATUS "xtensor-blas_SOURCE_DIR: ${xtensor-blas_SOURCE_DIR}")
 
 message(STATUS "cli11_SOURCE_DIR: ${CLI11_SOURCE_DIR}")
-target_include_directories(ttml PUBLIC ${CLI11_SOURCE_DIR}/include)
+if(TTML_BUILD_EXAMPLES)
+    target_include_directories(ttml PUBLIC ${CLI11_SOURCE_DIR}/include)
+endif()
 
 ##################################################
 # Dedicated PCH provider for ttml
@@ -452,7 +456,9 @@ set(GPT2_TOKENIZER_URL "https://huggingface.co/openai-community/gpt2/resolve/mai
 set(GPT2_TOKENIZER_FILE "${CMAKE_SOURCE_DIR}/data/gpt2-tokenizer.json")
 
 # Check if the file already exists before downloading
-if(NOT EXISTS "${GPT2_TOKENIZER_FILE}")
+if(NOT TTML_DOWNLOAD_DATA)
+    message(STATUS "Not downloading ${GPT2_TOKENIZER_FILE}")
+elseif(NOT EXISTS "${GPT2_TOKENIZER_FILE}")
     message(STATUS "Downloading Tokenizer text file to ${GPT2_TOKENIZER_FILE}")
     file(
         DOWNLOAD
@@ -468,7 +474,9 @@ set(TINYLLAMA_TOKENIZER_URL "https://huggingface.co/TinyLlama/TinyLlama_v1.1/res
 set(TINYLLAMA_TOKENIZER_FILE "${CMAKE_SOURCE_DIR}/data/tinyllama-tokenizer.json")
 
 # Check if the file already exists before downloading
-if(NOT EXISTS "${TINYLLAMA_TOKENIZER_FILE}")
+if(NOT TTML_DOWNLOAD_DATA)
+    message(STATUS "Not downloading ${TINYLLAMA_TOKENIZER_FILE}")
+elseif(NOT EXISTS "${TINYLLAMA_TOKENIZER_FILE}")
     message(STATUS "Downloading Tokenizer text file to ${TINYLLAMA_TOKENIZER_FILE}")
     file(
         DOWNLOAD
@@ -499,11 +507,27 @@ set(TTML_SRC_NANOBIND
     ${CMAKE_CURRENT_SOURCE_DIR}/nanobind/nb_util.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/nanobind/nb_util.hpp
 )
-nanobind_add_module(
-    _ttml
-    STABLE_ABI NB_STATIC
-    ${TTML_SRC_NANOBIND}
-)
+if(WIN32)
+    # tt-metal and TT-NN are static libraries on Windows: a module of its own would have a second device manager and
+    # would not know the types of _ttnn. So _ttml goes into the file of _ttnn, and ttml/__init__.py takes it from there.
+    add_library(_ttml OBJECT ${TTML_SRC_NANOBIND})
+    target_link_libraries(_ttml PRIVATE TT::Nanobind)
+    nanobind_opt_size(_ttml)
+    nanobind_compile_options(_ttml)
+    target_link_libraries(
+        ttnn
+        PRIVATE
+            _ttml
+            ttml
+    )
+    target_link_options(ttnn PRIVATE /EXPORT:PyInit__ttml)
+else()
+    nanobind_add_module(
+        _ttml
+        STABLE_ABI NB_STATIC
+        ${TTML_SRC_NANOBIND}
+    )
+endif()
 target_link_libraries(
     _ttml
     PRIVATE
@@ -527,13 +551,15 @@ install(
         EXCLUDE
 )
 
-install(
-    TARGETS
-        _ttml
-    LIBRARY
-        DESTINATION ttml
-        COMPONENT ttml
-)
+if(NOT WIN32)
+    install(
+        TARGETS
+            _ttml
+        LIBRARY
+            DESTINATION ttml
+            COMPONENT ttml
+    )
+endif()
 
 target_include_directories(_ttml PUBLIC ${PROJECT_SOURCE_DIR})
 

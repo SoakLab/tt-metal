@@ -177,7 +177,8 @@ public:
 // ============================================================================
 
 // Portable SIMD logarithm - works on all architectures via SIMDE
-inline __m128 _mm_log_ps(__m128 x) noexcept {
+// _mm_log_ps itself is a function of MSVC's SVML.
+inline __m128 _mm_log_ps_portable(__m128 x) noexcept {
     // IEEE 754 floating point representation extraction
     const __m128 one = _mm_set1_ps(1.0f);
     const __m128 ln2 = _mm_set1_ps(0.693147180559945f);
@@ -361,7 +362,7 @@ void generate_normal_simd(std::span<float> output, uint32_t seed, auto dist_fact
         u2 = _mm_max_ps(u2, eps);
 
         // Box-Muller: r = sqrt(-2 * ln(u1)) using portable SIMD functions
-        __m128 log_u1 = _mm_log_ps(u1);
+        __m128 log_u1 = _mm_log_ps_portable(u1);
         __m128 r = _mm_sqrt_ps_fast(_mm_mul_ps(minus_two, log_u1));
 
         // theta = 2 * pi * u2

@@ -13,6 +13,9 @@ set(TT_TRAIN_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR} CACHE INTERNAL "tt-train sou
 # Add cmake directory to module path for flatbuffers helper
 list(PREPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 
+option(TTML_BUILD_EXAMPLES "Build the C++ example programs of tt-train; fetches CLI11" ON)
+option(TTML_DOWNLOAD_DATA "Download the tokenizers and the text that examples and tests read" ON)
+
 include(cmake/dependencies.cmake)
 
 # ttnn header files are not clean against narrowing conversion checks

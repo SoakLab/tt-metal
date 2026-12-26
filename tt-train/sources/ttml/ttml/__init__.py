@@ -11,6 +11,22 @@ extension are explicitly re-exported here and in subpackage __init__.py files.
 import sys
 import ttnn
 
+
+def _load_from_ttnn():
+    """On Windows _ttml is a second module in the file of _ttnn, so that both have the same device manager."""
+    from importlib import util
+    from importlib.machinery import ExtensionFileLoader
+
+    path = ttnn._ttnn.__file__
+    spec = util.spec_from_file_location("_ttml", path, loader=ExtensionFileLoader("_ttml", path))
+    module = util.module_from_spec(spec)
+    sys.modules["_ttml"] = module
+    spec.loader.exec_module(module)
+
+
+if sys.platform == "win32":
+    _load_from_ttnn()
+
 # Try to import _ttml from the build directory first (when using .pth file with
 # build_metal.sh --build-tt-train), then fall back to local package (standalone pip install)
 try:

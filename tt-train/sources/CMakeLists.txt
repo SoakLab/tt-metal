@@ -1,2 +1,4 @@
 add_subdirectory(ttml)
-add_subdirectory(examples)
+if(TTML_BUILD_EXAMPLES)
+    add_subdirectory(examples)
+endif()

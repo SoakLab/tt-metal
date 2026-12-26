@@ -258,8 +258,8 @@ MoeGroupProgramFactory::cached_program_t MoeGroupProgramFactory::create(
         // Globally-constant values previously passed as RT args — moved to CT
         // so every worker's kernel binary has them baked in and the per-core
         // RT-arg list shrinks.
-        lead_virt.x,                     // 12
-        lead_virt.y,                     // 13
+        static_cast<uint32_t>(lead_virt.x),                     // 12
+        static_cast<uint32_t>(lead_virt.y),                     // 13
         scan_phase1_sem_id,              // 14
         scan_phase2_sem_id,              // 15
         scan_phase3_sem_id,              // 16

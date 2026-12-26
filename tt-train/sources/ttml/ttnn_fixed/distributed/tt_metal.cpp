@@ -89,7 +89,11 @@ std::optional<std::string> get_mgd_path(uint32_t num_devices) {
     }
 
     // Set environment variable for downstream use
+#ifdef _WIN32
+    _putenv_s(kTTMeshGraphDescriptorEnvVar, mgd_path.c_str());
+#else
     setenv(kTTMeshGraphDescriptorEnvVar, mgd_path.c_str(), 1);
+#endif
     fmt::println("[tt-train] TT_MESH_GRAPH_DESC_PATH is set to {}", mgd_path);
 
     return mgd_path;

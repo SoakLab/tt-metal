@@ -98,7 +98,9 @@ CPMAddPackage(
         "XTENSOR_ENABLE_TESTS OFF"
 )
 
-include(${CMAKE_CURRENT_LIST_DIR}/fetch_cli11.cmake)
+if(TTML_BUILD_EXAMPLES)
+    include(${CMAKE_CURRENT_LIST_DIR}/fetch_cli11.cmake)
+endif()
 
 ####################################################################################################################
 # spdlog

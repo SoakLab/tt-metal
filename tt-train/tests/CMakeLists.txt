@@ -108,7 +108,7 @@ set_target_properties(
         POSITION_INDEPENDENT_CODE
             TRUE
 )
-target_compile_options(ttml_tests PRIVATE -fPIC)
+target_compile_options(ttml_tests PRIVATE "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fPIC>")
 tt_reuse_precompile_headers(ttml_tests ttml_pch)
 
 # Suppress false-positive -Wnonnull from xtensor internals on GCC < 13.
@@ -129,7 +129,9 @@ set(TOKENIZER_URL "https://huggingface.co/togethercomputer/RedPajama-INCITE-Chat
 set(TOKENIZER_FILE "${CMAKE_SOURCE_DIR}/data/tokenizer.json")
 
 # Check if the file already exists before downloading
-if(NOT EXISTS "${TOKENIZER_FILE}")
+if(NOT TTML_DOWNLOAD_DATA)
+    message(STATUS "Not downloading ${TOKENIZER_FILE}")
+elseif(NOT EXISTS "${TOKENIZER_FILE}")
     message(STATUS "Downloading Tokenizer text file to ${TOKENIZER_FILE}")
     file(
         DOWNLOAD
@@ -149,7 +151,9 @@ set(SHAKESPEARE_URL "https://raw.githubusercontent.com/karpathy/char-rnn/master/
 set(SHAKESPEARE_FILE "${CMAKE_CURRENT_BINARY_DIR}/shakespeare.txt")
 
 # Check if the file already exists before downloading
-if(NOT EXISTS "${SHAKESPEARE_FILE}")
+if(NOT TTML_DOWNLOAD_DATA)
+    message(STATUS "Not downloading ${SHAKESPEARE_FILE}")
+elseif(NOT EXISTS "${SHAKESPEARE_FILE}")
     message(STATUS "Downloading Shakespeare text file to ${SHAKESPEARE_FILE}")
     file(
         DOWNLOAD
