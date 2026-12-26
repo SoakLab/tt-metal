@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+#include <cstdlib>
 #include <iostream>
 #include <string>
 #include <optional>
@@ -17,6 +18,13 @@
 #include <tt-metalium/hal.hpp>
 #include "tools/scaleout/fabric_manager/utils/fabric_manager_utils.hpp"
 #include <enchantum/enchantum.hpp>
+
+#ifdef _WIN32
+// Not in the Windows CRT; _putenv_s always replaces.
+static int setenv(const char* name, const char* value, int overwrite) {
+    return overwrite || std::getenv(name) == nullptr ? _putenv_s(name, value) : 0;
+}
+#endif
 
 namespace tt::scaleout_tools {
 

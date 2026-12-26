@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+#include <cstdlib>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -23,6 +24,13 @@
 #include <yaml-cpp/yaml.h>
 #include "protobuf/factory_system_descriptor.pb.h"
 #include <llrt/tt_cluster.hpp>
+
+#ifdef _WIN32
+// Not in the Windows CRT; _putenv_s always replaces.
+static int setenv(const char* name, const char* value, int overwrite) {
+    return overwrite || std::getenv(name) == nullptr ? _putenv_s(name, value) : 0;
+}
+#endif
 
 namespace tt::scaleout_tools {
 

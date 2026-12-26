@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+#include <cstdlib>
 #include <benchmark/benchmark.h>
 #include <cstdint>
 #include <tt-metalium/core_coord.hpp>
@@ -27,6 +28,13 @@
 #include "tt_metal/impl/dispatch/util/size_literals.hpp"
 #include "tt_metal/impl/dispatch/vector_aligned.hpp"
 #include "work_thread.hpp"
+
+#ifdef _WIN32
+// Not in the Windows CRT; _putenv_s always replaces.
+static int setenv(const char* name, const char* value, int overwrite) {
+    return overwrite || std::getenv(name) == nullptr ? _putenv_s(name, value) : 0;
+}
+#endif
 
 using namespace tt;
 using namespace tt::tt_metal;
