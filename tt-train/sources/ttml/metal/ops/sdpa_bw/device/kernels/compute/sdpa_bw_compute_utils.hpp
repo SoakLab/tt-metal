@@ -104,22 +104,23 @@ void apply_statistics_inplace(const uint32_t cb_attention_weights, const uint32_
 // Loads lse from cb_intermediates via column-broadcast and computes in-place using SFPU.
 // Scores stay in DST at full FP32 — no CB roundtrip, no TF32 truncation.
 // Must be called inside a tile_regs_acquire/commit block, after matmul + mask.
-void apply_softmax_statistics_on_dst(const uint32_t scores_reg, const uint32_t cb_intermediates) {
+// cb_intermediates is unpacked to DST (UnpackToDestFp32): through SrcB, which holds 19 bits, the lse would lose up to
+// 2^-10 of its value, always towards zero, and every P would come out too large by about lse * 2^-11 (0.4% for
+// sequences of 4096 tokens). The unpack goes through SrcA's unpacker; its format is that of cb_srca after the call.
+void apply_softmax_statistics_on_dst(const uint32_t scores_reg, const uint32_t cb_intermediates, const uint32_t cb_srca) {
     const uint32_t lse_reg = scores_reg + 1U;
 
-    // Reconfigure only SrcB for the B2D broadcast (Float32 intermediates).
-    // SrcA is left as-is from the preceding matmul to preserve its format.
-    reconfig_data_format_srcb(cb_intermediates);
-
-    // Lightweight MOP reinit for unary_bcast<COL> with B2D path.
-    // Only reprograms UNPACK and MATH MOPs — does NOT reset MATH-PACK sync or PACK dest,
+    // Lightweight MOP reinit for unary_bcast<COL> with the A2D unpack-to-DST path, as unary_bcast takes it for a
+    // 32-bit CB. Only reprograms UNPACK and MATH MOPs — does NOT reset MATH-PACK sync or PACK dest,
     // so it is safe inside an acquire block (unlike the full unary_bcast_init).
-    UNPACK((llk_unpack_A_init<BroadcastType::COL, false, EltwiseBinaryReuseDestType::NONE, false>(
+    reconfig_data_format_srca(cb_srca, cb_intermediates);
+    UNPACK((llk_unpack_A_init<BroadcastType::COL, false, EltwiseBinaryReuseDestType::NONE, true>(
         false, false, cb_intermediates)));
-    MATH((llk_math_eltwise_unary_datacopy_init<ckernel::DataCopyType::B2D, DST_ACCUM_MODE, BroadcastType::COL>(
+    MATH((llk_math_eltwise_unary_datacopy_init<ckernel::DataCopyType::A2D, DST_ACCUM_MODE, BroadcastType::COL>(
         cb_intermediates)));
 
     unary_bcast<BroadcastType::COL>(cb_intermediates, /* tile_idx */ 0, lse_reg);
+    reconfig_data_format_srca(cb_intermediates, cb_srca);
 
     sub_binary_tile_init();
     sub_binary_tile(scores_reg, lse_reg, scores_reg);

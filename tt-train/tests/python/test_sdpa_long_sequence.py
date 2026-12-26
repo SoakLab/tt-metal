@@ -43,3 +43,23 @@ def test_against_fp64(seq_len, query_scale):
     want = (weights / weights.sum(-1, keepdims=True)) @ v
     got = attention(q.astype(np.float32), k.astype(np.float32), v.astype(np.float32))[:, :, rows]
     assert np.linalg.norm(got - want) < 4e-3 * np.linalg.norm(want)
+
+
+@pytest.mark.parametrize("seq_len", [1024, 9216])
+def test_gradients_against_fp64(seq_len):
+    rng = np.random.default_rng(2)
+    q, k, v, g = (tensor(rng.standard_normal((1, 1, seq_len, 128)).astype(np.float32)) for _ in range(4))
+    for t in (q, k, v):
+        t.set_requires_grad(True)
+    out = ttml.ops.attention.scaled_dot_product_attention(q, k, v, None, is_causal=False)
+    out.set_grad(g.get_value())
+    out.backward(False)
+    got = [ttml.autograd.Tensor(t.get_grad(), False).to_numpy(ttnn.DataType.FLOAT32)[0, 0] for t in (q, k, v)]
+    ttml.autograd.AutoContext.get_instance().reset_graph()
+    q, k, v, g = (t.to_numpy(ttnn.DataType.FLOAT32).astype(np.float64)[0, 0] for t in (q, k, v, g))
+    scale = 1 / np.sqrt(128)
+    weights = np.exp(q @ k.T * scale - (q @ k.T * scale).max(-1, keepdims=True))
+    weights /= weights.sum(-1, keepdims=True)
+    grad_scores = weights * (g @ v.T - (g * (weights @ v)).sum(-1, keepdims=True))
+    for name, a, b in zip("qkv", got, (grad_scores @ k * scale, grad_scores.T @ q * scale, weights.T @ g)):
+        assert np.linalg.norm(a - b) < 4e-3 * np.linalg.norm(b), name
