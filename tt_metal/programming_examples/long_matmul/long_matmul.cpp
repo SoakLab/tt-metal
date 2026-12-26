@@ -273,6 +273,9 @@ int main(int argc, char* argv[]) {
     // quick smoke run: the full grid only, a few iterations, no pauses. Measurements always pass
     // at least the shape and the iteration count.
     const bool smoke_run = argc == 1;
+    // LONG_MATMUL_GRID_X and _Y: only this grid instead of the sweep.
+    const GridCandidate only_grid{env_u32("LONG_MATMUL_GRID_X", 0), env_u32("LONG_MATMUL_GRID_Y", 0)};
+    std::setvbuf(stdout, nullptr, _IONBF, 0);  // nothing is lost when a hung run gets killed
     if (smoke_run) {
         num_iterations = 10;
     }
@@ -397,7 +400,8 @@ int main(int argc, char* argv[]) {
 
         fmt::print("Detected max compute grid: {}x{} ({} cores)\n", max_x, max_y, max_x * max_y);
 
-        const auto test_grids = smoke_run ? std::vector<GridCandidate>{{max_x, max_y}} : build_test_grids(max_x, max_y);
+        const auto test_grids = only_grid.x > 0 && only_grid.y > 0 ? std::vector<GridCandidate>{only_grid}
+                                : smoke_run ? std::vector<GridCandidate>{{max_x, max_y}} : build_test_grids(max_x, max_y);
         if (smoke_run) {
             fmt::print("No arguments: smoke run on the full grid only, {} iterations.\n", num_iterations);
         }
