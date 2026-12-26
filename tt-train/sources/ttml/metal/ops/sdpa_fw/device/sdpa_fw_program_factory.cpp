@@ -4,7 +4,9 @@
 
 #include "sdpa_fw_program_factory.hpp"
 
+#include <algorithm>
 #include <bit>
+#include <cstdlib>
 #include <cmath>
 #include <tt-metalium/bfloat16.hpp>
 #include <tt-metalium/tensor_accessor_args.hpp>
@@ -21,6 +23,9 @@ constexpr auto kWriterKernelPath =
 
 constexpr auto kComputeKernelPath =
     "tt-train/sources/ttml/metal/ops/sdpa_fw/device/kernels/compute/sdpa_fw_compute_kernel.cpp";
+
+constexpr auto kRowsComputeKernelPath =
+    "tt-train/sources/ttml/metal/ops/sdpa_fw/device/kernels/compute/sdpa_fw_rows_compute_kernel.cpp";
 
 // reader runtime args
 constexpr uint32_t kQueryBufferIdx = 0;
@@ -52,6 +57,10 @@ constexpr auto kCurMmOutCbIndex = tt::CBIndex::c_14;     // used for holding cur
 constexpr auto kOutputCbIndex = tt::CBIndex::c_15;
 // The row sum of exp as SrcB of the row-reducing matmul: the sum buffers themselves are unpacked to DST
 constexpr auto kSumExpReduceCbIndex = tt::CBIndex::c_16;
+// Rows kernel only: a row's exp sum and P V over the current K chunk, and its reduced exp sum
+constexpr auto kChunkSumExpCbIndex = tt::CBIndex::c_17;
+constexpr auto kChunkMmOutCbIndex = tt::CBIndex::c_18;
+constexpr auto kRowSumCbIndex = tt::CBIndex::c_19;
 
 constexpr uint32_t kNumScalerTiles = 1U;
 constexpr uint32_t kNumCausalMaskTiles = 2U;  // [0] = causal-diag pattern (0 kept / -1e9 masked),
@@ -65,6 +74,24 @@ const std::string kReturnIntermediates = "RETURN_INTERMEDIATES";
 const std::string kUseAttnMaskDefKey = "USE_ATTN_MASK";
 const std::string kCausalMaskDefKey = "CAUSAL_MASK";
 const std::string kBalancedParallelismDefKey = "BALANCED_PARALLELISM";
+const std::string kRowsPerPassDefKey = "ROWS_PER_PASS";
+
+// Tile rows of Q that share one stream of K and V without a causal mask: the largest divisor of Ht up to 8, or up to
+// TTML_SDPA_FW_ROWS (1 selects the one-row kernel), that still leaves a pass for every core. Read once: the value is
+// not part of the program cache key.
+uint32_t pick_rows_per_pass(uint32_t Ht, uint32_t total_rows, uint32_t num_cores) {
+    static const uint32_t limit = [] {
+        const char* text = std::getenv("TTML_SDPA_FW_ROWS");
+        const int value = text != nullptr ? std::atoi(text) : 8;
+        return static_cast<uint32_t>(std::clamp(value, 1, 16));
+    }();
+    for (uint32_t rows = limit; rows > 1U; --rows) {
+        if (Ht % rows == 0U && total_rows / rows >= num_cores) {
+            return rows;
+        }
+    }
+    return 1U;
+}
 
 // Pick the multi-tile K/V chunk size. Returns the number of K tiles processed per inner-loop
 // iteration of the compute kernel.
@@ -266,6 +293,12 @@ SDPAForwardProgramFactory::cached_program_t SDPAForwardProgramFactory::create(
     const bool use_balanced_parallelism =
         (mask_type == AttentionMaskType::Causal) && (St % 2 == 0) && (total_pairs >= num_available_cores) && (St > 0);
 
+    // Without a causal mask, passes of several rows share the reads of K and V
+    const uint32_t rows_per_pass = mask_type == AttentionMaskType::Causal
+                                       ? 1U
+                                       : pick_rows_per_pass(St, total_rows_to_process, num_available_cores);
+    const bool rows_kernel = rows_per_pass > 1U;
+
     // Variables for work distribution (will be set based on parallelism mode)
     uint32_t num_cores = 0;
     tt::tt_metal::CoreRangeSet all_cores{};
@@ -289,13 +322,15 @@ SDPAForwardProgramFactory::cached_program_t SDPAForwardProgramFactory::create(
         num_rows_per_core_group_1 = pair_distribution.empty() ? 0 : pair_distribution[0].second * 2;
     } else {
         // Standard row-based distribution (existing approach)
-        auto work_split = tt::tt_metal::split_work_to_cores(compute_with_storage_grid_size, total_rows_to_process);
+        // The rows kernel gets whole passes, which never cross a sequence
+        auto work_split = tt::tt_metal::split_work_to_cores(
+            compute_with_storage_grid_size, total_rows_to_process / rows_per_pass);
         num_cores = std::get<0>(work_split);
         all_cores = std::get<1>(work_split);
         core_group_1 = std::get<2>(work_split);
         core_group_2 = std::get<3>(work_split);
-        num_rows_per_core_group_1 = std::get<4>(work_split);
-        num_rows_per_core_group_2 = std::get<5>(work_split);
+        num_rows_per_core_group_1 = std::get<4>(work_split) * rows_per_pass;
+        num_rows_per_core_group_2 = std::get<5>(work_split) * rows_per_pass;
     }
 
     // DST register budget. fp32_dest_acc_en=true → 4 slots (FP32 accumulator);
@@ -328,7 +363,7 @@ SDPAForwardProgramFactory::cached_program_t SDPAForwardProgramFactory::create(
     // -------------------------------------------------------------------------
 
     [[maybe_unused]] auto cb_query = create_circular_buffer(
-        program, all_cores, kQueryCbIndex, data_format, bfloat16_single_tile_size_bytes, 2 * qWt);
+        program, all_cores, kQueryCbIndex, data_format, bfloat16_single_tile_size_bytes, 2 * rows_per_pass * qWt);
 
     // K and V are read in Sk_chunk_t-tile chunks. Double-buffer the chunks so the reader
     // can overlap next-chunk DRAM with current-chunk compute.
@@ -351,7 +386,7 @@ SDPAForwardProgramFactory::cached_program_t SDPAForwardProgramFactory::create(
     //   - Arbitrary: Sk_chunk_t mask tiles per K chunk are streamed from DRAM; double-buffer them.
     if (mask_type != AttentionMaskType::None) {
         const uint32_t num_attn_mask_tiles =
-            (mask_type == AttentionMaskType::Causal) ? kNumCausalMaskTiles : (2U * Sk_chunk_t);
+            (mask_type == AttentionMaskType::Causal) ? kNumCausalMaskTiles : (2U * rows_per_pass * Sk_chunk_t);
         [[maybe_unused]] auto cb_attn_mask = create_circular_buffer(
             program, all_cores, kAttnMaskCbIndex, data_format, bfloat16_single_tile_size_bytes, num_attn_mask_tiles);
     }
@@ -384,29 +419,58 @@ SDPAForwardProgramFactory::cached_program_t SDPAForwardProgramFactory::create(
         program, all_cores, kAttentionWeightsCbIndex, precise_data_format, float32_single_tile_size_bytes, Sk_chunk_t);
 
     [[maybe_unused]] auto cb_prev_max_value = create_circular_buffer(
-        program, all_cores, kPrevMaxValueCbIndex, data_format, bfloat16_single_tile_size_bytes, kMaxValueHolderTiles);
+        program,
+        all_cores,
+        kPrevMaxValueCbIndex,
+        data_format,
+        bfloat16_single_tile_size_bytes,
+        rows_per_pass * kMaxValueHolderTiles);
 
     [[maybe_unused]] auto cb_cur_max_value = create_circular_buffer(
-        program, all_cores, kCurMaxValueCbIndex, data_format, bfloat16_single_tile_size_bytes, kMaxValueHolderTiles);
+        program,
+        all_cores,
+        kCurMaxValueCbIndex,
+        data_format,
+        bfloat16_single_tile_size_bytes,
+        rows_per_pass * kMaxValueHolderTiles);
 
     // lets try to use precise data format for holding exp sum/diff values
     [[maybe_unused]] auto cb_exp_max_diff = create_circular_buffer(
         program, all_cores, kExpMaxDiffCbIndex, precise_data_format, float32_single_tile_size_bytes, kExpMaxDiffTiles);
 
     [[maybe_unused]] auto cb_prev_exp_sum = create_circular_buffer(
-        program, all_cores, kPrevSumExpCbIndex, precise_data_format, float32_single_tile_size_bytes, kExpSumTiles);
+        program,
+        all_cores,
+        kPrevSumExpCbIndex,
+        precise_data_format,
+        float32_single_tile_size_bytes,
+        rows_per_pass * kExpSumTiles);
 
     [[maybe_unused]] auto cb_cur_exp_sum = create_circular_buffer(
-        program, all_cores, kCurSumExpCbIndex, precise_data_format, float32_single_tile_size_bytes, kExpSumTiles);
+        program,
+        all_cores,
+        kCurSumExpCbIndex,
+        precise_data_format,
+        float32_single_tile_size_bytes,
+        rows_per_pass * kExpSumTiles);
 
     [[maybe_unused]] auto cb_sum_exp_reduce = create_circular_buffer(
         program, all_cores, kSumExpReduceCbIndex, precise_data_format, float32_single_tile_size_bytes, 1U);
 
     [[maybe_unused]] auto cb_prev_mm_out = create_circular_buffer(
-        program, all_cores, kPrevMmOutCbIndex, precise_data_format, float32_single_tile_size_bytes, vWt);
+        program, all_cores, kPrevMmOutCbIndex, precise_data_format, float32_single_tile_size_bytes, rows_per_pass * vWt);
 
     [[maybe_unused]] auto cb_cur_mm_out = create_circular_buffer(
-        program, all_cores, kCurMmOutCbIndex, precise_data_format, float32_single_tile_size_bytes, vWt);
+        program, all_cores, kCurMmOutCbIndex, precise_data_format, float32_single_tile_size_bytes, rows_per_pass * vWt);
+
+    if (rows_kernel) {
+        create_circular_buffer(
+            program, all_cores, kChunkSumExpCbIndex, precise_data_format, float32_single_tile_size_bytes, 1U);
+        create_circular_buffer(
+            program, all_cores, kChunkMmOutCbIndex, precise_data_format, float32_single_tile_size_bytes, vWt);
+        create_circular_buffer(
+            program, all_cores, kRowSumCbIndex, precise_data_format, float32_single_tile_size_bytes, 1U);
+    }
 
     [[maybe_unused]] auto cb_output =
         create_circular_buffer(program, all_cores, kOutputCbIndex, data_format, bfloat16_single_tile_size_bytes, vWt);
@@ -480,6 +544,9 @@ SDPAForwardProgramFactory::cached_program_t SDPAForwardProgramFactory::create(
     if (use_balanced_parallelism) {
         defines[kBalancedParallelismDefKey] = "1";
     }
+    if (rows_kernel) {
+        defines[kRowsPerPassDefKey] = std::to_string(rows_per_pass);
+    }
 
     // Per-arch math fidelity. Wormhole has HW bug TT #38306: HiFi4 + fp32_dest_acc + matmul_block
     // corrupts FP32 dest accumulation, so we use HiFi3 there. Blackhole is unaffected and uses HiFi4.
@@ -533,6 +600,9 @@ SDPAForwardProgramFactory::cached_program_t SDPAForwardProgramFactory::create(
         mode[kCurMmOutCbIndex] = tt::tt_metal::UnpackToDestMode::UnpackToDestFp32;
         mode[kPrevSumExpCbIndex] = tt::tt_metal::UnpackToDestMode::UnpackToDestFp32;
         mode[kCurSumExpCbIndex] = tt::tt_metal::UnpackToDestMode::UnpackToDestFp32;
+        mode[kChunkSumExpCbIndex] = tt::tt_metal::UnpackToDestMode::UnpackToDestFp32;
+        mode[kChunkMmOutCbIndex] = tt::tt_metal::UnpackToDestMode::UnpackToDestFp32;
+        mode[kRowSumCbIndex] = tt::tt_metal::UnpackToDestMode::UnpackToDestFp32;
         return mode;
     };
 
@@ -557,7 +627,7 @@ SDPAForwardProgramFactory::cached_program_t SDPAForwardProgramFactory::create(
 
         kernels.compute_group_1 = tt::tt_metal::CreateKernel(
             program,
-            kComputeKernelPath,
+            rows_kernel ? kRowsComputeKernelPath : kComputeKernelPath,
             all_cores,
             tt::tt_metal::ComputeConfig{
                 .math_fidelity = math_fidelity,
@@ -586,7 +656,7 @@ SDPAForwardProgramFactory::cached_program_t SDPAForwardProgramFactory::create(
 
         kernels.compute_group_1 = tt::tt_metal::CreateKernel(
             program,
-            kComputeKernelPath,
+            rows_kernel ? kRowsComputeKernelPath : kComputeKernelPath,
             core_group_1,
             tt::tt_metal::ComputeConfig{
                 .math_fidelity = math_fidelity,
@@ -614,7 +684,7 @@ SDPAForwardProgramFactory::cached_program_t SDPAForwardProgramFactory::create(
 
             kernels.compute_group_2 = tt::tt_metal::CreateKernel(
                 program,
-                kComputeKernelPath,
+                rows_kernel ? kRowsComputeKernelPath : kComputeKernelPath,
                 core_group_2,
                 tt::tt_metal::ComputeConfig{
                     .math_fidelity = math_fidelity,

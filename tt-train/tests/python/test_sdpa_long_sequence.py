@@ -63,3 +63,25 @@ def test_gradients_against_fp64(seq_len):
     grad_scores = weights * (g @ v.T - (g * (weights @ v)).sum(-1, keepdims=True))
     for name, a, b in zip("qkv", got, (grad_scores @ k * scale, grad_scores.T @ q * scale, weights.T @ g)):
         assert np.linalg.norm(a - b) < 4e-3 * np.linalg.norm(b), name
+
+
+@pytest.mark.parametrize("pattern", ["padding", "random"])
+def test_mask_against_fp64(pattern):
+    """Four heads of 4096 tokens: the kernel that takes several rows of Q per pass over K and V"""
+    rng = np.random.default_rng(3)
+    seq_len = 4096
+    q, k, v = (tensor(rng.standard_normal((1, 4, seq_len, 128)).astype(np.float32)) for _ in range(3))
+    mask = np.ones((1, 1, seq_len, seq_len), np.float32)
+    if pattern == "padding":
+        mask[..., seq_len - 160 :] = 0
+    else:
+        mask = (rng.random(mask.shape) < 0.7).astype(np.float32)
+        mask[..., 0] = 1
+    out = ttml.ops.attention.scaled_dot_product_attention(q, k, v, tensor(mask)).to_numpy(ttnn.DataType.FLOAT32)
+    ttml.autograd.AutoContext.get_instance().reset_graph()
+    q, k, v = (t.to_numpy(ttnn.DataType.FLOAT32).astype(np.float64) for t in (q, k, v))
+    rows = np.r_[0:64, seq_len - 64 : seq_len]
+    scores = np.where(mask[:, :, rows] > 0, q[:, :, rows] @ np.swapaxes(k, -1, -2) / np.sqrt(128), -np.inf)
+    weights = np.exp(scores - scores.max(-1, keepdims=True))
+    want = (weights / weights.sum(-1, keepdims=True)) @ v
+    assert np.linalg.norm(out[:, :, rows] - want) < 4e-3 * np.linalg.norm(want)

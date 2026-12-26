@@ -112,6 +112,45 @@ void kernel_main() {
         read_row(heavy_global_row);
         read_row(light_global_row);
     }
+#elif defined(ROWS_PER_PASS)
+    // ROWS_PER_PASS tile rows of one head at a time share every K/V chunk; the mask tiles of all of them come per chunk,
+    // row by row. A pass never crosses the end of a sequence (Ht % ROWS_PER_PASS == 0).
+    constexpr uint32_t rows = ROWS_PER_PASS;
+    for (uint32_t i = 0; i < num_rows_to_process; i += rows) {
+        const uint32_t global_row_idx = start_row + i;
+        read_tiles_by_row(cb_query, query_address_generator, global_row_idx * qWt, rows * qWt, tile_bytes, rows * qWt);
+        const uint32_t q_head_idx = (global_row_idx / Ht) % q_heads;
+        const uint32_t batch_idx = global_row_idx / (Ht * q_heads);
+        const uint32_t kv_group_idx = q_head_idx / heads_per_group;
+        const uint32_t key_offset = (batch_idx * num_of_groups + kv_group_idx) * qWt * Ht;
+        const uint32_t value_offset = (batch_idx * num_of_groups + kv_group_idx) * vWt * Ht;
+#ifdef USE_ATTN_MASK
+        const uint32_t mask_offset = (global_row_idx % Ht) * Ht;
+#endif
+        for (uint32_t h_start = 0; h_start < Ht; h_start += Sk_chunk_t) {
+            read_tile_block_transposed(
+                cb_key, key_address_generator, key_offset + h_start * qWt, Sk_chunk_t, qWt, tile_bytes);
+#ifdef USE_ATTN_MASK
+            cb_reserve_back(cb_attn_mask, rows * Sk_chunk_t);
+            uint32_t mask_l1 = get_write_ptr(cb_attn_mask);
+            for (uint32_t r = 0; r < rows; ++r) {
+                for (uint32_t n = 0; n < Sk_chunk_t; ++n) {
+                    noc_async_read_page(mask_offset + r * Ht + h_start + n, mask_address_generator, mask_l1);
+                    mask_l1 += tile_bytes;
+                }
+            }
+            noc_async_read_barrier();
+            cb_push_back(cb_attn_mask, rows * Sk_chunk_t);
+#endif
+            read_tiles_by_row(
+                cb_value,
+                value_address_generator,
+                value_offset + h_start * vWt,
+                Sk_chunk_t * vWt,
+                tile_bytes,
+                Sk_chunk_t * vWt);
+        }
+    }
 #else
     // Standard mode: process rows sequentially.
     // Reads K, V and (USE_ATTN_MASK) mask in Sk_chunk_t-tile chunks. Causal K-count is
