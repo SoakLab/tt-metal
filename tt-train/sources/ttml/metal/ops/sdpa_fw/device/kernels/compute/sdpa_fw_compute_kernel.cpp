@@ -60,6 +60,7 @@ constexpr uint32_t cb_cur_max = tt::CBIndex::c_9;        // used to store curren
 constexpr uint32_t cb_exp_max_diff = tt::CBIndex::c_10;  // used for holding exp max diff during reduce
 constexpr uint32_t cb_prev_sum_exp = tt::CBIndex::c_11;  // used for holding exp sum during reduce
 constexpr uint32_t cb_cur_sum_exp = tt::CBIndex::c_12;   // used for holding exp sum during reduce
+constexpr uint32_t cb_sum_exp_reduce = tt::CBIndex::c_16;  // the row sum of exp, read by the reducing matmul
 constexpr uint32_t cb_prev_mm_out = tt::CBIndex::c_13;   // used for holding previous matmul output
 constexpr uint32_t cb_cur_mm_out = tt::CBIndex::c_14;    // used for holding current matmul output
 
@@ -271,7 +272,7 @@ FORCE_INLINE void process_single_row(uint32_t global_row_idx) {
     // Finalize output
     cb_wait_front(alias_cb_prev_mm_out, vWt);
 
-    row_reduce_tile_inplace<cb_reduction_scaler, cb_matmul_reduce>(alias_cb_prev_sum_exp);
+    row_reduce_tile_inplace<cb_reduction_scaler, cb_matmul_reduce>(alias_cb_prev_sum_exp, cb_sum_exp_reduce);
     cb_wait_front(alias_cb_prev_sum_exp, onetile);
 
 #ifdef RETURN_INTERMEDIATES
@@ -297,7 +298,7 @@ FORCE_INLINE void process_single_row(uint32_t global_row_idx) {
         }
 
         // Load 1/sum_exp with column broadcast to DST[block_size]
-        init_unary_bcast_col(alias_cb_prev_sum_exp);
+        init_unary_bcast_col_to_dest(alias_cb_prev_sum_exp);
         unary_bcast<BroadcastType::COL>(alias_cb_prev_sum_exp, 0, block_size);
 
         // SFPU multiply: DST[i] = mm_out[i] * (1/sum_exp)

@@ -50,6 +50,8 @@ constexpr auto kPrevMmOutCbIndex = tt::CBIndex::c_13;    // used for holding pre
 constexpr auto kCurMmOutCbIndex = tt::CBIndex::c_14;     // used for holding current matmul output
 
 constexpr auto kOutputCbIndex = tt::CBIndex::c_15;
+// The row sum of exp as SrcB of the row-reducing matmul: the sum buffers themselves are unpacked to DST
+constexpr auto kSumExpReduceCbIndex = tt::CBIndex::c_16;
 
 constexpr uint32_t kNumScalerTiles = 1U;
 constexpr uint32_t kNumCausalMaskTiles = 2U;  // [0] = causal-diag pattern (0 kept / -1e9 masked),
@@ -397,6 +399,9 @@ SDPAForwardProgramFactory::cached_program_t SDPAForwardProgramFactory::create(
     [[maybe_unused]] auto cb_cur_exp_sum = create_circular_buffer(
         program, all_cores, kCurSumExpCbIndex, precise_data_format, float32_single_tile_size_bytes, kExpSumTiles);
 
+    [[maybe_unused]] auto cb_sum_exp_reduce = create_circular_buffer(
+        program, all_cores, kSumExpReduceCbIndex, precise_data_format, float32_single_tile_size_bytes, 1U);
+
     [[maybe_unused]] auto cb_prev_mm_out = create_circular_buffer(
         program, all_cores, kPrevMmOutCbIndex, precise_data_format, float32_single_tile_size_bytes, vWt);
 
@@ -518,13 +523,17 @@ SDPAForwardProgramFactory::cached_program_t SDPAForwardProgramFactory::create(
     // 4) Create compute kernels
     // -------------------------------------------------------------------------
 
-    // UnpackToDestFp32 for mm_out accum buffers and broadcast scratch:
+    // UnpackToDestFp32 for the running sums, mm_out and the exp sums:
     // copy_tile from these CBs bypasses SrcA and DMAs directly to DST at full FP32.
     // Only SFPU operations (mul_binary_tile, etc.) may be used on data loaded this way.
+    // Through SrcA or SrcB, which hold 19 bits, the exp sum would be truncated once more after every K chunk, and the
+    // output, divided by it, would come out larger by about 2^-12 per chunk: 1.5% at 9216 tokens.
     auto create_unpack_to_dest_mode = []() {
         std::vector<tt::tt_metal::UnpackToDestMode> mode(NUM_CIRCULAR_BUFFERS, tt::tt_metal::UnpackToDestMode::Default);
         mode[kPrevMmOutCbIndex] = tt::tt_metal::UnpackToDestMode::UnpackToDestFp32;
         mode[kCurMmOutCbIndex] = tt::tt_metal::UnpackToDestMode::UnpackToDestFp32;
+        mode[kPrevSumExpCbIndex] = tt::tt_metal::UnpackToDestMode::UnpackToDestFp32;
+        mode[kCurSumExpCbIndex] = tt::tt_metal::UnpackToDestMode::UnpackToDestFp32;
         return mode;
     };
 

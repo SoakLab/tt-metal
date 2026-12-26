@@ -294,7 +294,7 @@ void update_exp_max_diff(uint32_t cb_prev_max_value, uint32_t cb_cur_max_value, 
     // First-column scaled exp: exp(scale * (prev_max - cur_max)).
     // Both max values are column vectors, so the result is a column vector —
     // only column 0 has data. Process 4× fewer SFPU iterations than full-tile exp.
-    sdpa_exp_tile_first_column_scaled<scaler_fp32, scaler_bf16>(exp_max_diff_dst_idx);
+    sdpa_exp_tile_first_column_scaled_accurate<scaler_fp32>(exp_max_diff_dst_idx);
     tile_regs_commit();
 
     tile_regs_wait();
@@ -304,21 +304,40 @@ void update_exp_max_diff(uint32_t cb_prev_max_value, uint32_t cb_cur_max_value, 
     cb_push_back(cb_exp_max_diff, onetile);
 }
 
+// Lightweight init for unary_bcast<COL> with B2D datacopy path.
+// Reads column 0 from a CB tile and replicates it to all 32 columns in a DST register.
+// Only reprograms UNPACK and MATH MOPs — safe inside a tile_regs_acquire block.
+// Uses reconfig_data_format_srcb so SrcA format register is preserved for the caller.
+void init_unary_bcast_col(uint32_t cb_col_vec) {
+    reconfig_data_format_srcb(cb_col_vec);
+    UNPACK((llk_unpack_A_init<BroadcastType::COL, false, EltwiseBinaryReuseDestType::NONE, false>(
+        false, false, cb_col_vec)));
+    MATH((llk_math_eltwise_unary_datacopy_init<ckernel::DataCopyType::B2D, DST_ACCUM_MODE, BroadcastType::COL>(
+        cb_col_vec)));
+}
+
 void update_cur_exp_sum_inplace(uint32_t cb_prev_sum_exp, uint32_t cb_cur_sum_exp, uint32_t cb_exp_max_diff) {
     cb_wait_front(cb_prev_sum_exp, onetile);
     cb_wait_front(cb_cur_sum_exp, onetile);
     cb_wait_front(cb_exp_max_diff, onetile);
 
+    // As update_cur_mm_out: the sums are unpacked to DST at full FP32 (UnpackToDestFp32) and scaled with the SFPU.
     const uint32_t exp_sum_dst_idx = 0;
-    reconfig_data_format(cb_prev_sum_exp, cb_exp_max_diff);  // reconfig data format to precise
-    mul_bcast_cols_init(cb_prev_sum_exp, cb_exp_max_diff);
     tile_regs_acquire();
+    reconfig_data_format(cb_prev_sum_exp, cb_prev_sum_exp);
+    copy_init(cb_prev_sum_exp);
+    copy_tile(cb_prev_sum_exp, /* tile_idx */ 0, exp_sum_dst_idx);
+
+    init_unary_bcast_col(cb_exp_max_diff);
+    unary_bcast<BroadcastType::COL>(cb_exp_max_diff, 0, exp_sum_dst_idx + 1U);
+
     // multiply previous exp sum with exp_max_diff
-    mul_tiles_bcast_cols(cb_prev_sum_exp, cb_exp_max_diff, 0, 0, exp_sum_dst_idx);
+    mul_binary_tile_init();
+    mul_binary_tile(exp_sum_dst_idx, exp_sum_dst_idx + 1U, exp_sum_dst_idx);
 
     // copy current sum exp to next register
     copy_init(cb_cur_sum_exp);
-    copy_tile(cb_cur_sum_exp, /* tile_idx */ 0, /* register idx */ exp_sum_dst_idx + 1U);
+    copy_tile(cb_cur_sum_exp, /* tile_idx */ 0, exp_sum_dst_idx + 1U);
 
     // add to updated previous exp sum with current exp sum
     add_binary_tile_init();
@@ -334,15 +353,12 @@ void update_cur_exp_sum_inplace(uint32_t cb_prev_sum_exp, uint32_t cb_cur_sum_ex
     cb_push_back(cb_cur_sum_exp, onetile);
 }
 
-// Lightweight init for unary_bcast<COL> with B2D datacopy path.
-// Reads column 0 from a CB tile and replicates it to all 32 columns in a DST register.
-// Only reprograms UNPACK and MATH MOPs — safe inside a tile_regs_acquire block.
-// Uses reconfig_data_format_srcb so SrcA format register is preserved for the caller.
-void init_unary_bcast_col(uint32_t cb_col_vec) {
-    reconfig_data_format_srcb(cb_col_vec);
-    UNPACK((llk_unpack_A_init<BroadcastType::COL, false, EltwiseBinaryReuseDestType::NONE, false>(
+// The same for a CB that is unpacked to DST (UnpackToDestFp32): unary_bcast then takes the A2D path with unpack to
+// DST, and the init has to match it, as unary_bcast_init's 32-bit branch does.
+void init_unary_bcast_col_to_dest(uint32_t cb_col_vec) {
+    UNPACK((llk_unpack_A_init<BroadcastType::COL, false, EltwiseBinaryReuseDestType::NONE, true>(
         false, false, cb_col_vec)));
-    MATH((llk_math_eltwise_unary_datacopy_init<ckernel::DataCopyType::B2D, DST_ACCUM_MODE, BroadcastType::COL>(
+    MATH((llk_math_eltwise_unary_datacopy_init<ckernel::DataCopyType::A2D, DST_ACCUM_MODE, BroadcastType::COL>(
         cb_col_vec)));
 }
 
@@ -395,21 +411,36 @@ void update_cur_mm_out(
 
 // Row-reduce a tile in place via matmul with a column-of-ones tile.
 // Result is a column vector (value in column 0 of each row).
+// cb_in_idx is unpacked to DST, which a matmul cannot read: its tile goes through cb_scratch_idx, read as SrcB.
 template <uint32_t cb_identity_scaler, uint32_t cb_matmul_reduce>
-void row_reduce_tile_inplace(uint32_t cb_in_idx) {
+void row_reduce_tile_inplace(uint32_t cb_in_idx, uint32_t cb_scratch_idx) {
     cb_wait_front(cb_in_idx, onetile);
     cb_wait_front(cb_matmul_reduce, onetile);
 
     const uint32_t reduce_dst_idx = 0;
 
-    reconfig_data_format(cb_matmul_reduce, cb_in_idx);
+    tile_regs_acquire();
+    reconfig_data_format(cb_in_idx, cb_in_idx);
+    copy_init(cb_in_idx);
+    copy_tile(cb_in_idx, /* tile_idx */ 0, reduce_dst_idx);
+    tile_regs_commit();
+    cb_reserve_back(cb_scratch_idx, onetile);
+    tile_regs_wait();
+    pack_reconfig_data_format(cb_scratch_idx);
+    pack_tile(reduce_dst_idx, cb_scratch_idx);
+    tile_regs_release();
+    cb_push_back(cb_scratch_idx, onetile);
+    cb_wait_front(cb_scratch_idx, onetile);
+
+    reconfig_data_format(cb_matmul_reduce, cb_scratch_idx);
     tile_regs_acquire();
 
-    matmul_init(cb_in_idx, cb_matmul_reduce, 0);
-    matmul_tiles(cb_in_idx, cb_matmul_reduce, /* tile_idx */ 0, /* tile_idx */ 0, reduce_dst_idx);
+    matmul_init(cb_scratch_idx, cb_matmul_reduce, 0);
+    matmul_tiles(cb_scratch_idx, cb_matmul_reduce, /* tile_idx */ 0, /* tile_idx */ 0, reduce_dst_idx);
     tile_regs_commit();
 
     tile_regs_wait();
+    cb_pop_front(cb_scratch_idx, onetile);
     cb_pop_front(cb_in_idx, onetile);
     cb_reserve_back(cb_in_idx, onetile);
     pack_reconfig_data_format(cb_in_idx);
@@ -454,16 +485,21 @@ void compute_and_pack_lse(
 
     tile_regs_acquire();
 
-    reconfig_data_format(cb_sum_exp, cb_sum_exp);
+    // The tiles through SrcA first, then the sum, which is unpacked to DST
+    reconfig_data_format_srca(cb_max);
+    copy_init(cb_max);
+    copy_tile(cb_max, /* tile_idx */ 0, max_reg);
+
+    reconfig_data_format_srca(/* old_cb_idx */ cb_max, /* new_cb_idx */ cb_mask_tile);
+    copy_init(/* new_cb_idx */ cb_mask_tile);
+    copy_tile(cb_mask_tile, /* tile_idx */ 0, mask_reg);
+
+    reconfig_data_format_srca(/* old_cb_idx */ cb_mask_tile, /* new_cb_idx */ cb_sum_exp);
     copy_init(cb_sum_exp);
     copy_tile(cb_sum_exp, /* tile_idx */ 0, lse_reg);
 
     log_tile_init</* fast_and_approx */ false>();
     log_tile</* fast_and_approx */ false>(lse_reg);
-
-    reconfig_data_format_srca(/* old_cb_idx */ cb_sum_exp, /* new_cb_idx */ cb_max);
-    copy_init(/* new_cb_idx */ cb_max);
-    copy_tile(cb_max, /* tile_idx */ 0, max_reg);
 
     // lse = scale * max + log(sum_exp)
     binop_with_scalar_tile_init();
@@ -471,10 +507,6 @@ void compute_and_pack_lse(
 
     add_binary_tile_init();
     add_binary_tile(max_reg, lse_reg, lse_reg);
-
-    reconfig_data_format_srca(/* old_cb_idx */ cb_max, /* new_cb_idx */ cb_mask_tile);
-    copy_init(/* new_cb_idx */ cb_mask_tile);
-    copy_tile(cb_mask_tile, /* tile_idx */ 0, mask_reg);
 
     mask_tile_init();
     mask_tile(lse_reg, mask_reg);

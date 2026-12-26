@@ -243,12 +243,14 @@ autograd::TensorPtr scaled_dot_product_attention(
     const autograd::TensorPtr& key,
     const autograd::TensorPtr& value,
     const std::optional<autograd::TensorPtr>& mask,
-    float dropout_probability) {
+    float dropout_probability,
+    bool is_causal) {
     validate_qkv_shapes(query, key, value);
 
     // Kernels support (1, 1, S, S) mask shape - same mask for all batches/heads
     std::optional<ttnn::Tensor> mask_tensor = std::nullopt;
-    ttml::metal::AttentionMaskType mask_type = ttml::metal::AttentionMaskType::Causal;
+    ttml::metal::AttentionMaskType mask_type =
+        is_causal ? ttml::metal::AttentionMaskType::Causal : ttml::metal::AttentionMaskType::None;
     // A mask known to be causal, of the size of the scores, is the causal mode: half of the blocks are not computed.
     const auto seq_len = query->get_value().logical_shape()[-2];
     const bool known_causal = mask.has_value() && mask.value() && mask.value()->is_causal_mask() &&

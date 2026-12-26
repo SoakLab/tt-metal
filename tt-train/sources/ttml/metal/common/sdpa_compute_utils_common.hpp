@@ -202,3 +202,28 @@ inline void sdpa_exp_tile_first_column_scaled(uint32_t idst) {
     MATH((sdpa_exp_tile_first_column(idst)));
 #endif
 }
+
+#ifdef TRISC_MATH
+// exp(scale * x) in FP32, accurate to the last bits, on ITERATIONS rows of DST_STRIDE.
+template <uint32_t scaler_fp32, int ITERATIONS, int DST_STRIDE>
+inline void sdpa_scaled_exp_accurate() {
+    const sfpi::vFloat scale = __builtin_bit_cast(float, scaler_fp32);
+    for (int d = 0; d < ITERATIONS; d++) {
+        sfpi::vFloat val = sfpi::dst_reg[0] * scale;
+        sfpi::dst_reg[0] = ckernel::sfpu::_sfpu_exp_accurate_<DST_ACCUM_MODE>(val);
+        sfpi::dst_reg += DST_STRIDE;
+    }
+}
+#endif  // TRISC_MATH
+
+// exp(scale * x) on the first column of a tile, accurate in FP32. For the factor that rescales the running sums of
+// online softmax after every K chunk: an error in it weighs the earlier chunks less, by a little more after every
+// chunk, so it must be far smaller than that of the exp of the scores.
+template <uint32_t scaler_fp32>
+inline void sdpa_exp_tile_first_column_scaled_accurate(uint32_t idst) {
+    exp_tile_init</* approx */ false>();
+#ifdef TRISC_MATH
+    _llk_math_eltwise_unary_sfpu_params_(
+        sdpa_scaled_exp_accurate<scaler_fp32, /* ITERATIONS */ 4, /* DST_STRIDE */ 2>, idst, VectorMode::C);
+#endif
+}
