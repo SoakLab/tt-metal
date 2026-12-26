@@ -384,7 +384,13 @@ MatmulMultiCoreReuseMultiCast1DProgramConfig get_mcast_1d_config(
         per_core_M = div_up(div_up(M, grid_size.x * grid_size.y), in0_tile.get_height());
         per_core_N = N / in1_tile.get_width();
     }
-    uint32_t in0_block_w = K / in0_tile.get_width() % 2 == 0 ? 2 : 1;
+    const uint32_t Kt = K / in0_tile.get_width();
+    uint32_t in0_block_w = Kt % 2 == 0 ? 2 : 1;
+    // With one tile of N on each core there is little to compute per step, and the steps themselves cost most of the
+    // time: half as many run 1.1 to 1.5 times as fast on a p150a. From two tiles on, 2 is as fast or faster.
+    if (mcast_in0 && per_core_N == 1 && Kt % 4 == 0 && !input_tensor_a.is_sharded() && !input_tensor_b.is_sharded()) {
+        in0_block_w = 4;
+    }
     bool per_core_N_equals_subblock_w_constraint = out_sharded && !mcast_in0;
     bool per_core_M_equals_subblock_h_constraint = out_sharded && mcast_in0;
     bool fp32_dest_acc_en = get_fp32_dest_acc_en(compute_kernel_config);
