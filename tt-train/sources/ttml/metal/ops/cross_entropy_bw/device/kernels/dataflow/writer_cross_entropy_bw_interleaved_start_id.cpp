@@ -30,10 +30,26 @@ void kernel_main() {
 
     constexpr uint32_t onetile = 1U;
 
-    const float scaler = uint32_to_float(scaler_bits);
     const uint32_t tile_bytes = get_tile_size(cb_output_idx);
     constexpr auto output_args = TensorAccessorArgs<4>();
     const auto output_addr_generator = TensorAccessor(output_args, output_addr);
+#ifdef SCALE_BY_GRAD
+    // The compute kernel multiplied by the loss's gradient g; the one at the target is subtracted as scaler * g
+    float scaler = 0.0F;
+    {
+        constexpr uint32_t cb_grad_scale_idx = tt::CBIndex::c_12;
+        constexpr auto grad_scale_args = TensorAccessorArgs<output_args.next_compile_time_args_offset()>();
+        const uint32_t grad_scale_address = get_arg_val<uint32_t>(runtime_args_counter++);
+        const auto grad_scale_generator = TensorAccessor(grad_scale_args, grad_scale_address);
+        cb_reserve_back(cb_grad_scale_idx, onetile);
+        const uint32_t l1 = get_write_ptr(cb_grad_scale_idx);
+        noc_async_read_page(0U, grad_scale_generator, l1);
+        noc_async_read_barrier();
+        scaler = uint32_to_float(scaler_bits) * bfloat16_to_float(reinterpret_cast<const uint16_t *>(l1)[0]);
+    }
+#else
+    const float scaler = uint32_to_float(scaler_bits);
+#endif
 
     uint32_t end_row = start_row + num_rows_to_process;
 

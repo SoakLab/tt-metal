@@ -22,6 +22,9 @@ struct CrossEntropyBackwardInputs {
     // instead of reading every row twice more.
     std::optional<ttnn::Tensor> row_max;
     std::optional<ttnn::Tensor> row_recip_sum;
+    // The gradient of the loss, one BFLOAT16 value in a TILE tensor: if given, the kernel multiplies by it, instead of
+    // a multiply over the whole gradient afterwards
+    std::optional<ttnn::Tensor> grad_scale;
 };
 
 using operation_attributes_t = CrossEntropyBackwardParams;

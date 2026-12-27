@@ -32,6 +32,7 @@ constexpr uint32_t kTargetBufferIdx = 1U;
 constexpr uint32_t kOutputBufferIdx = 0;
 constexpr uint32_t kRowMaxBufferIdx = 4U;
 constexpr uint32_t kRowRecipSumBufferIdx = 5U;
+constexpr uint32_t kWriterGradScaleIdx = 3U;
 
 constexpr auto kInputCbIndex = tt::CBIndex::c_0;
 constexpr auto kTargetCbIndex = tt::CBIndex::c_1;
@@ -44,6 +45,10 @@ constexpr auto kExpSumBeforeReductionCbIndex = tt::CBIndex::c_7;
 constexpr auto KExpSumAfterReductionCbIndex = tt::CBIndex::c_8;
 constexpr auto kMatMulCbIndex = tt::CBIndex::c_9;
 constexpr auto kOutputCbIndex = tt::CBIndex::c_10;
+// With a grad scale: its tile for the compute kernel, for the writer, and 1 / sum * grad of the current row
+constexpr auto kGradScaleCbIndex = tt::CBIndex::c_11;
+constexpr auto kGradScaleWriterCbIndex = tt::CBIndex::c_12;
+constexpr auto kScaledRecipCbIndex = tt::CBIndex::c_13;
 
 constexpr uint32_t kNumTargetIndexesTiles = 2U;
 constexpr uint32_t kNumMaskTiles = 1U;
@@ -58,6 +63,7 @@ constexpr uint32_t kPageElementsNumber = 32U;
 const std::string kMaskWDefineKey = "DO_MASK_W";
 const std::string kEverythingFitsInL1DefineKey = "EVERYTHING_FITS_IN_L1";
 const std::string kUseRowStatsDefineKey = "USE_ROW_STATS";
+const std::string kScaleByGradDefineKey = "SCALE_BY_GRAD";
 
 }  // namespace
 
@@ -253,6 +259,16 @@ CrossEntropyBackwardProgramFactory::cached_program_t CrossEntropyBackwardProgram
     if (use_row_stats) {
         defines[kUseRowStatsDefineKey] = "1";
     }
+    const bool scale_by_grad = tensor_args.grad_scale.has_value();
+    if (scale_by_grad) {
+        defines[kScaleByGradDefineKey] = "1";
+        create_circular_buffer(
+            program, all_cores, kGradScaleCbIndex, data_format, bfloat16_single_tile_size_bytes, kNumScalerTiles);
+        create_circular_buffer(
+            program, all_cores, kGradScaleWriterCbIndex, data_format, bfloat16_single_tile_size_bytes, kNumScalerTiles);
+        create_circular_buffer(
+            program, all_cores, kScaledRecipCbIndex, precise_data_format, float32_single_tile_size_bytes, 2U);
+    }
 
     // setup defines for reduce
     // Compute kernel does not compile without these defines
@@ -270,12 +286,18 @@ CrossEntropyBackwardProgramFactory::cached_program_t CrossEntropyBackwardProgram
             tt::tt_metal::TensorAccessorArgs(tensor_args.row_max->buffer()).append_to(reader_compile_time_args);
             tt::tt_metal::TensorAccessorArgs(tensor_args.row_recip_sum->buffer()).append_to(reader_compile_time_args);
         }
+        if (scale_by_grad) {
+            tt::tt_metal::TensorAccessorArgs(tensor_args.grad_scale->buffer()).append_to(reader_compile_time_args);
+        }
         kernels.reader = create_reader_kernel(program, all_cores, reader_compile_time_args, defines, kReaderKernelPath);
     }
 
     {
         std::vector<uint32_t> writer_compile_time_args{block_size, Wt, scaler_bits, mask_w};
         tt::tt_metal::TensorAccessorArgs(output_buffer).append_to(writer_compile_time_args);
+        if (scale_by_grad) {
+            tt::tt_metal::TensorAccessorArgs(tensor_args.grad_scale->buffer()).append_to(writer_compile_time_args);
+        }
         kernels.writer = create_writer_kernel(program, all_cores, writer_compile_time_args, defines, kWriterKernelPath);
     }
 
@@ -321,8 +343,13 @@ CrossEntropyBackwardProgramFactory::cached_program_t CrossEntropyBackwardProgram
                 reader_args.push_back(tensor_args.row_max->buffer()->address());
                 reader_args.push_back(tensor_args.row_recip_sum->buffer()->address());
             }
+            std::vector<uint32_t> writer_args{output_buffer->address(), num_rows, start_row};
+            if (scale_by_grad) {
+                reader_args.push_back(tensor_args.grad_scale->buffer()->address());
+                writer_args.push_back(tensor_args.grad_scale->buffer()->address());
+            }
             SetRuntimeArgs(program, kernels.reader, core, reader_args);
-            SetRuntimeArgs(program, kernels.writer, core, {output_buffer->address(), num_rows, start_row});
+            SetRuntimeArgs(program, kernels.writer, core, writer_args);
         });
 
     // -------------------------------------------------------------------------
@@ -380,12 +407,19 @@ void CrossEntropyBackwardProgramFactory::override_runtime_arguments(
                 runtime_args[kRowMaxBufferIdx] = tensor_args.row_max->buffer()->address();
                 runtime_args[kRowRecipSumBufferIdx] = tensor_args.row_recip_sum->buffer()->address();
             }
+            if (tensor_args.grad_scale.has_value()) {
+                runtime_args[tensor_args.row_max.has_value() ? kRowRecipSumBufferIdx + 1U : kRowMaxBufferIdx] =
+                    tensor_args.grad_scale->buffer()->address();
+            }
         }
 
         // Update output buffers for the writer kernel
         {
             auto& runtime_args = writer_runtime_args[core.x][core.y];
             runtime_args[kOutputBufferIdx] = output_buffer->address();
+            if (tensor_args.grad_scale.has_value()) {
+                runtime_args[kWriterGradScaleIdx] = tensor_args.grad_scale->buffer()->address();
+            }
         }
     });
 }

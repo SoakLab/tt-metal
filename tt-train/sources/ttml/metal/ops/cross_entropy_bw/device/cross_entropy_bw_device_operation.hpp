@@ -40,6 +40,7 @@ ttml_cross_entropy_bw(
     float scaler = 1.0F,
     const std::optional<ttnn::Tensor>& preallocated_output = std::nullopt,
     const std::optional<ttnn::Tensor>& row_max = std::nullopt,
-    const std::optional<ttnn::Tensor>& row_recip_sum = std::nullopt);
+    const std::optional<ttnn::Tensor>& row_recip_sum = std::nullopt,
+    const std::optional<ttnn::Tensor>& grad_scale = std::nullopt);
 
 }  // namespace ttnn::prim

@@ -72,6 +72,19 @@ void kernel_main() {
     const uint32_t row_max_tile_bytes = get_tile_size(cb_max_value_after_reduction_idx);
     const uint32_t row_recip_sum_tile_bytes = get_tile_size(cb_exp_sum_after_reduction_idx);
 #endif
+#ifdef SCALE_BY_GRAD
+    {
+        constexpr uint32_t cb_grad_scale_idx = tt::CBIndex::c_11;
+#ifdef USE_ROW_STATS
+        constexpr auto grad_scale_args = TensorAccessorArgs<row_recip_sum_args.next_compile_time_args_offset()>();
+#else
+        constexpr auto grad_scale_args = TensorAccessorArgs<target_args.next_compile_time_args_offset()>();
+#endif
+        const uint32_t grad_scale_address = get_arg_val<uint32_t>(runtime_args_counter++);
+        const auto grad_scale_generator = TensorAccessor(grad_scale_args, grad_scale_address);
+        read_tiles_by_row(cb_grad_scale_idx, grad_scale_generator, 0U, onetile, get_tile_size(cb_grad_scale_idx), onetile);
+    }
+#endif
 
     for (uint32_t i = 0; i < num_rows_to_process; ++i) {
         // calculate the address of the first tile in the row

@@ -15,6 +15,12 @@ ttnn::Tensor cross_entropy_bw(
     float scaler,
     const std::optional<ttnn::Tensor>& row_max,
     const std::optional<ttnn::Tensor>& row_recip_sum) {
+    // A loss reduced to one value has a gradient of one value, which the kernel multiplies by; anything else is
+    // multiplied afterwards, over the whole gradient
+    if (grad.dtype() == ttnn::DataType::BFLOAT16 && grad.layout() == ttnn::Layout::TILE && grad.logical_volume() == 1U) {
+        return ttnn::prim::ttml_cross_entropy_bw(
+            input_tensor, target_tensor, scaler, std::nullopt, row_max, row_recip_sum, grad);
+    }
     return ttnn::multiply(
         ttnn::prim::ttml_cross_entropy_bw(input_tensor, target_tensor, scaler, std::nullopt, row_max, row_recip_sum),
         grad);
