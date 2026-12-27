@@ -49,11 +49,11 @@ def test_new_value_clears_the_mark():
     assert not mask.is_causal_mask()
 
 
-def attention(mask, inputs):
+def attention(mask, inputs, is_causal=True):
     q, k, v, weights = (tensor(a) for a in inputs)
     for t in (q, k, v):
         t.set_requires_grad(True)
-    out = ttml.ops.attention.scaled_dot_product_attention(q, k, v, mask)
+    out = ttml.ops.attention.scaled_dot_product_attention(q, k, v, mask, is_causal=is_causal)
     ttml.ops.unary.mean(ttml.ops.binary.mul(out, weights)).backward(False)
     result = [out.to_numpy(ttnn.DataType.FLOAT32)]
     result += [ttml.autograd.Tensor(t.get_grad(), False).to_numpy(ttnn.DataType.FLOAT32) for t in (q, k, v)]
@@ -68,6 +68,9 @@ def test_attention_with_a_known_causal_mask():
     plain = tensor(build_causal_mask(S))
     plain.set_value(plain.get_value())
     fast, causal, masked = attention(known, inputs), attention(None, inputs), attention(plain, inputs)
-    for x, y, z in zip(fast, causal, masked):
+    # The mask decides, not is_causal
+    not_causal = attention(known, inputs, is_causal=False)
+    for x, y, z, w in zip(fast, causal, masked, not_causal):
         np.testing.assert_array_equal(x, y)
+        np.testing.assert_array_equal(x, w)
         assert np.linalg.norm(x - z) < 2e-2 * np.linalg.norm(z)

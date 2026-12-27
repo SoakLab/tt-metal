@@ -16,10 +16,16 @@ autograd::TensorPtr matmul_op(
     out->set_value(res);
 
     autograd::GradFunction grad = [a, b, out, transpose_a, transpose_b]() {
-        auto [a_grad, b_grad] =
-            ttnn_fixed::matmul_backward(a->get_value(), b->get_value(), out->get_grad(), transpose_a, transpose_b);
-        a->add_grad(a_grad);
-        b->add_grad(b_grad);
+        const bool needs_a_grad = a->get_requires_grad();
+        const bool needs_b_grad = b->get_requires_grad();
+        auto [a_grad, b_grad] = ttnn_fixed::matmul_backward(
+            a->get_value(), b->get_value(), out->get_grad(), transpose_a, transpose_b, needs_a_grad, needs_b_grad);
+        if (needs_a_grad) {
+            a->add_grad(a_grad);
+        }
+        if (needs_b_grad) {
+            b->add_grad(b_grad);
+        }
     };
 
     out->set_node(autograd::add_backward_node(std::move(grad), out, a, b));

@@ -85,3 +85,33 @@ def test_mask_against_fp64(pattern):
     weights = np.exp(scores - scores.max(-1, keepdims=True))
     want = (weights / weights.sum(-1, keepdims=True)) @ v
     assert np.linalg.norm(out[:, :, rows] - want) < 4e-3 * np.linalg.norm(want)
+
+
+@pytest.mark.parametrize("heads, tokens", [(1, 32), (3, 100), (2, 290), (7, 1000), (56, 153)])
+def test_masked_gradients_against_fp64(heads, tokens):
+    """Numbers of tile rows that the backward kernels, which take several rows per pass over K and V, cannot divide"""
+    rng = np.random.default_rng(4)
+    seq_len = -(-tokens // 32) * 32
+    q, k, v, g = (rng.standard_normal((1, heads, seq_len, 128)).astype(np.float32) for _ in range(4))
+    g[:, :, tokens:] = 0
+    mask = np.ones((1, 1, seq_len, seq_len), np.float32)
+    mask[..., tokens:] = 0
+    q, k, v, g = (tensor(x) for x in (q, k, v, g))
+    for t in (q, k, v):
+        t.set_requires_grad(True)
+    out = ttml.ops.attention.scaled_dot_product_attention(q, k, v, tensor(mask), is_causal=False)
+    out.set_grad(g.get_value())
+    out.backward(False)
+    got = [ttml.autograd.Tensor(t.get_grad(), False).to_numpy(ttnn.DataType.FLOAT32) for t in (q, k, v)]
+    ttml.autograd.AutoContext.get_instance().reset_graph()
+    q, k, v, g = (t.to_numpy(ttnn.DataType.FLOAT32).astype(np.float64)[:, :, :tokens] for t in (q, k, v, g))
+    scale = 1 / np.sqrt(128)
+    scores = q @ np.swapaxes(k, -1, -2) * scale
+    weights = np.exp(scores - scores.max(-1, keepdims=True))
+    weights /= weights.sum(-1, keepdims=True)
+    grad_scores = weights * (g @ np.swapaxes(v, -1, -2) - (g * (weights @ v)).sum(-1, keepdims=True))
+    want = (grad_scores @ k * scale, np.swapaxes(grad_scores, -1, -2) @ q * scale, np.swapaxes(weights, -1, -2) @ g)
+    for name, a, b in zip("qkv", got, want):
+        assert np.linalg.norm(a[:, :, :tokens] - b) < 1e-2 * np.linalg.norm(b), name
+        if name != "q":
+            assert not a[:, :, tokens:].any(), name

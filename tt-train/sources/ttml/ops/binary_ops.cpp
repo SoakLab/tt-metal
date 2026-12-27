@@ -156,26 +156,19 @@ autograd::TensorPtr operator*(const autograd::TensorPtr& a, const autograd::Tens
         b->get_value(),
         /* fast_and_approximate_mode*/ true));
     autograd::GradFunction grad = [a, b, out]() {
-        auto a_grad = ttnn::multiply(
-            out->get_grad(),
-            b->get_value(),
-            /* fast_and_approximate_mode*/ true);
-        auto b_grad = ttnn::multiply(
-            out->get_grad(),
-            a->get_value(),
-            /* fast_and_approximate_mode*/ true);
-
-        if (was_broadcasted(a, a_grad)) {
-            a->add_grad(unbroadcast_grad(a, a_grad));
-        } else {
-            a->add_grad(a_grad);
-        }
-
-        if (was_broadcasted(b, b_grad)) {
-            b->add_grad(unbroadcast_grad(b, b_grad));
-        } else {
-            b->add_grad(b_grad);
-        }
+        // Skip the operand that does not keep its gradient (a constant modulation, for example).
+        const auto accumulate = [&out](const autograd::TensorPtr& operand, const autograd::TensorPtr& other) {
+            if (!operand->get_requires_grad()) {
+                return;
+            }
+            auto grad = ttnn::multiply(
+                out->get_grad(),
+                other->get_value(),
+                /* fast_and_approximate_mode*/ true);
+            operand->add_grad(was_broadcasted(operand, grad) ? unbroadcast_grad(operand, grad) : grad);
+        };
+        accumulate(a, b);
+        accumulate(b, a);
     };
     out->set_node(autograd::add_backward_node(std::move(grad), out, a, b));
 

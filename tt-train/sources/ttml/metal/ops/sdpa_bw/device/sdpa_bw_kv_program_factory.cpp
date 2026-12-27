@@ -11,6 +11,7 @@
 #include <tt-metalium/tensor_accessor_args.hpp>
 
 #include "metal/common/program_utils.hpp"
+#include "sdpa_bw_rows.hpp"
 
 namespace {
 
@@ -22,6 +23,13 @@ constexpr auto kWriterKernelPath =
 
 constexpr auto kComputeKernelPath =
     "tt-train/sources/ttml/metal/ops/sdpa_bw/device/kernels/compute/sdpa_bw_kv_compute_kernel.cpp";
+
+// Row-batched variants, used without a causal mask
+constexpr auto kRowsReaderKernelPath =
+    "tt-train/sources/ttml/metal/ops/sdpa_bw/device/kernels/dataflow/sdpa_bw_kv_rows_reader_kernel.cpp";
+
+constexpr auto kRowsComputeKernelPath =
+    "tt-train/sources/ttml/metal/ops/sdpa_bw/device/kernels/compute/sdpa_bw_kv_rows_compute_kernel.cpp";
 
 // Reader runtime args (fixed order — u_scaler always present, attn_output removed)
 constexpr uint32_t kReaderGradOutputIdx = 0;
@@ -251,26 +259,35 @@ SDPABackwardKVProgramFactory::cached_program_t SDPABackwardKVProgramFactory::cre
     const auto precise_data_format = tt::DataFormat::Float32;
 
     // -------------------------------------------------------------------------
+    // Row batching: without a causal mask every row needs the whole other sequence, so ROWS_PER_PASS rows share one
+    // stream of it from DRAM instead of one stream per row. Bounded by L1; 1 selects the one-row kernels.
+    // -------------------------------------------------------------------------
+    const uint32_t rows_per_pass = args.mask_type == AttentionMaskType::Causal ? 1U : sdpa_bw_rows_per_pass();
+    const bool batch_rows = rows_per_pass > 1U;
+    const uint32_t stream_rows = batch_rows ? 8U : 2U;             // depth of the streamed side
+    const uint32_t mask_tiles = 2U * (batch_rows ? rows_per_pass : kSingleTileBuffer);
+
+    // -------------------------------------------------------------------------
     // 2) Create and configure circular buffers
     // -------------------------------------------------------------------------
 
     [[maybe_unused]] auto cb_grad_output = create_circular_buffer(
-        program, all_cores, kGradOutputCbIndex, data_format, bfloat16_single_tile_size_bytes, 2 * vWt);
+        program, all_cores, kGradOutputCbIndex, data_format, bfloat16_single_tile_size_bytes, stream_rows * vWt);
 
     [[maybe_unused]] auto cb_query = create_circular_buffer(
-        program, all_cores, kQueryCbIndex, data_format, bfloat16_single_tile_size_bytes, 2 * qWt);
+        program, all_cores, kQueryCbIndex, data_format, bfloat16_single_tile_size_bytes, stream_rows * qWt);
 
     [[maybe_unused]] auto cb_key =
-        create_circular_buffer(program, all_cores, kKeyCbIndex, data_format, bfloat16_single_tile_size_bytes, 2 * kWt);
+        create_circular_buffer(program, all_cores, kKeyCbIndex, data_format, bfloat16_single_tile_size_bytes, 2 * rows_per_pass * kWt);
 
     [[maybe_unused]] auto cb_value = create_circular_buffer(
-        program, all_cores, kValueCbIndex, data_format, bfloat16_single_tile_size_bytes, 2 * vWt);
+        program, all_cores, kValueCbIndex, data_format, bfloat16_single_tile_size_bytes, 2 * rows_per_pass * vWt);
 
     // Create mask buffer if using attention mask from DRAM or generating causal mask on-the-fly
     // Not needed for AttentionMaskType::None
     if (args.mask_type != AttentionMaskType::None) {
         [[maybe_unused]] auto cb_attn_mask = create_circular_buffer(
-            program, all_cores, kAttnMaskCbIndex, data_format, bfloat16_single_tile_size_bytes, 2 * kSingleTileBuffer);
+            program, all_cores, kAttnMaskCbIndex, data_format, bfloat16_single_tile_size_bytes, mask_tiles);
     }
 
     [[maybe_unused]] auto cb_intermediates = create_circular_buffer(
@@ -279,7 +296,7 @@ SDPABackwardKVProgramFactory::cached_program_t SDPABackwardKVProgramFactory::cre
         kIntermediatesCbIndex,
         precise_data_format,
         float32_single_tile_size_bytes,
-        2 * kNumOfIntermCBTiles);
+        stream_rows * kNumOfIntermCBTiles);
 
     // Utility buffers
     [[maybe_unused]] auto cb_mat_mul_reduce = create_circular_buffer(
@@ -291,10 +308,10 @@ SDPABackwardKVProgramFactory::cached_program_t SDPABackwardKVProgramFactory::cre
         kSingleTileBuffer);
 
     [[maybe_unused]] auto cb_grad_value_accum = create_circular_buffer(
-        program, all_cores, kGradValueAccumCbIndex, precise_data_format, float32_single_tile_size_bytes, vWt);
+        program, all_cores, kGradValueAccumCbIndex, precise_data_format, float32_single_tile_size_bytes, rows_per_pass * vWt);
 
     [[maybe_unused]] auto cb_grad_key_accum = create_circular_buffer(
-        program, all_cores, kGradKeyAccumCbIndex, precise_data_format, float32_single_tile_size_bytes, kWt);
+        program, all_cores, kGradKeyAccumCbIndex, precise_data_format, float32_single_tile_size_bytes, rows_per_pass * kWt);
 
     [[maybe_unused]] auto cb_attn_weights_transposed = create_circular_buffer(
         program,
@@ -302,7 +319,7 @@ SDPABackwardKVProgramFactory::cached_program_t SDPABackwardKVProgramFactory::cre
         kAttnWeightsTransposedCbIndex,
         precise_data_format,
         float32_single_tile_size_bytes,
-        kSingleTileBuffer);
+        rows_per_pass * kSingleTileBuffer);
 
     [[maybe_unused]] auto cb_attention_weights = create_circular_buffer(
         program,
@@ -310,7 +327,7 @@ SDPABackwardKVProgramFactory::cached_program_t SDPABackwardKVProgramFactory::cre
         kAttentionWeightsCbIndex,
         precise_data_format,
         float32_single_tile_size_bytes,
-        kSingleTileBuffer);
+        rows_per_pass * kSingleTileBuffer);
 
     [[maybe_unused]] auto cb_grad_attention = create_circular_buffer(
         program,
@@ -318,7 +335,7 @@ SDPABackwardKVProgramFactory::cached_program_t SDPABackwardKVProgramFactory::cre
         kGradAttentionCbIndex,
         precise_data_format,
         float32_single_tile_size_bytes,
-        kSingleTileBuffer);
+        rows_per_pass * kSingleTileBuffer);
 
     [[maybe_unused]] auto cb_grad_scores_transposed = create_circular_buffer(
         program,
@@ -326,7 +343,7 @@ SDPABackwardKVProgramFactory::cached_program_t SDPABackwardKVProgramFactory::cre
         kGradScoresTransposedCbIndex,
         precise_data_format,
         float32_single_tile_size_bytes,
-        kSingleTileBuffer);
+        rows_per_pass * kSingleTileBuffer);
 
     [[maybe_unused]] auto cb_u_scaler_row =  // CBIndex::c_17
         create_circular_buffer(
@@ -335,7 +352,7 @@ SDPABackwardKVProgramFactory::cached_program_t SDPABackwardKVProgramFactory::cre
             kUScalarRowCbIndex,
             precise_data_format,
             float32_single_tile_size_bytes,
-            kSingleTileBuffer);
+            stream_rows * kSingleTileBuffer);
 
     // Output gradient buffers (grad_query is computed by Q kernel, not KV kernel)
     [[maybe_unused]] auto cb_grad_key = create_circular_buffer(
@@ -386,6 +403,11 @@ SDPABackwardKVProgramFactory::cached_program_t SDPABackwardKVProgramFactory::cre
         compute_defines[kBalancedParallelismDefKey] = "1";
     }
 
+    if (batch_rows) {
+        reader_defines["ROWS_PER_PASS"] = std::to_string(rows_per_pass);
+        compute_defines["ROWS_PER_PASS"] = std::to_string(rows_per_pass);
+    }
+
     // Per-arch math fidelity. Wormhole has HW bug TT #38306: HiFi4 + fp32_dest_acc + matmul_block
     // corrupts FP32 dest accumulation, so we use HiFi3 there. Blackhole is unaffected and uses HiFi4.
     const auto math_fidelity = sdpa_math_fidelity(device->arch());
@@ -409,7 +431,8 @@ SDPABackwardKVProgramFactory::cached_program_t SDPABackwardKVProgramFactory::cre
     tt::tt_metal::TensorAccessorArgs(intermediates_buffer).append_to(reader_compile_args);
     tt::tt_metal::TensorAccessorArgs(u_scaler_buffer).append_to(reader_compile_args);
 
-    kernels.reader = create_reader_kernel(program, all_cores, reader_compile_args, reader_defines, kReaderKernelPath);
+    kernels.reader = create_reader_kernel(program, all_cores, reader_compile_args, reader_defines,
+        batch_rows ? kRowsReaderKernelPath : kReaderKernelPath);
 
     // Writer compile-time arguments
     std::vector<uint32_t> writer_compile_args = {
@@ -486,7 +509,7 @@ SDPABackwardKVProgramFactory::cached_program_t SDPABackwardKVProgramFactory::cre
 
         kernels.compute_group_1 = tt::tt_metal::CreateKernel(
             program,
-            kComputeKernelPath,
+            batch_rows ? kRowsComputeKernelPath : kComputeKernelPath,
             core_group_1,
             tt::tt_metal::ComputeConfig{
                 .math_fidelity = math_fidelity,
@@ -513,7 +536,7 @@ SDPABackwardKVProgramFactory::cached_program_t SDPABackwardKVProgramFactory::cre
 
             kernels.compute_group_2 = tt::tt_metal::CreateKernel(
                 program,
-                kComputeKernelPath,
+                batch_rows ? kRowsComputeKernelPath : kComputeKernelPath,
                 core_group_2,
                 tt::tt_metal::ComputeConfig{
                     .math_fidelity = math_fidelity,

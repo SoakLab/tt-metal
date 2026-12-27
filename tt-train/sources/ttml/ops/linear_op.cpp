@@ -32,22 +32,24 @@ void ttnn_linear_backward(
     auto reshaped_grad = ttnn::reshape(
         out->get_grad(),
         ttnn::Shape({static_cast<uint32_t>(volume_without_features), out->get_grad().logical_shape()[-1]}));
-    auto reshaped_weight_grad =
-        ttnn_fixed::matmul(reshaped_grad, reshaped_tensor, /* transpose_a */ true, /* transpose_b */ false);
-    auto reshaped_tensor_grad =
-        ttnn_fixed::matmul(reshaped_grad, weight->get_value(), /* transpose_a */ false, /* transpose_b */ false);
-    if (bias) {
+    // Each gradient is a full matmul. Compute only the ones that are kept: with LoRA the base weight is frozen,
+    // and its gradient is as large as the weight itself.
+    if (bias && bias->get_requires_grad()) {
         // ttnn's reduction, with the same FP32 accumulation, takes a third of moreh_sum's time for 8192 x 768
         auto reshaped_bias_grad = ttnn_fixed::sum_ttnn(reshaped_grad, /* axis */ 0, /* keep_dim */ true);
         auto bias_grad = ttnn::reshape(reshaped_bias_grad, bias->get_value().logical_shape());
         bias->add_grad(bias_grad);
     }
-    auto weight_grad = ttnn::reshape(reshaped_weight_grad, weight->get_value().logical_shape());
-
-    auto tensor_grad = ttnn::reshape(reshaped_tensor_grad, tensor_value.logical_shape());
-
-    tensor->add_grad(tensor_grad);
-    weight->add_grad(weight_grad);
+    if (tensor->get_requires_grad()) {
+        auto reshaped_tensor_grad =
+            ttnn_fixed::matmul(reshaped_grad, weight->get_value(), /* transpose_a */ false, /* transpose_b */ false);
+        tensor->add_grad(ttnn::reshape(reshaped_tensor_grad, tensor_value.logical_shape()));
+    }
+    if (weight->get_requires_grad()) {
+        auto reshaped_weight_grad =
+            ttnn_fixed::matmul(reshaped_grad, reshaped_tensor, /* transpose_a */ true, /* transpose_b */ false);
+        weight->add_grad(ttnn::reshape(reshaped_weight_grad, weight->get_value().logical_shape()));
+    }
 }
 
 void moreh_linear_backward(
