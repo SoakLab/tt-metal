@@ -1135,6 +1135,29 @@ void py_module_types(nb::module_& mod) {
                     cbs: Collection of command buffer descriptors
             )pbdoc")
         .def_rw("kernels", &tt::tt_metal::ProgramDescriptor::kernels, "Collection of kernel descriptors")
+        .def(
+            "set_common_runtime_args",
+            [](tt::tt_metal::ProgramDescriptor& self,
+               size_t kernel,
+               tt::tt_metal::KernelDescriptor::CommonRuntimeArgs args) {
+                TT_FATAL(
+                    kernel < self.kernels.size(),
+                    "The program has {} kernels, not {}",
+                    self.kernels.size(),
+                    kernel + 1);
+                TT_FATAL(
+                    args.size() == self.kernels[kernel].common_runtime_args.size(),
+                    "Kernel {} has {} common runtime args, not {}",
+                    kernel,
+                    self.kernels[kernel].common_runtime_args.size(),
+                    args.size());
+                self.kernels[kernel].common_runtime_args = std::move(args);
+            },
+            nb::arg("kernel"),
+            nb::arg("args"),
+            "Replace the common runtime args of one kernel in place, such as buffer addresses. `kernels` returns "
+            "copies; "
+            "with this a descriptor can be kept and used again for other tensors of the same kind.")
         .def_rw("semaphores", &tt::tt_metal::ProgramDescriptor::semaphores, "Collection of semaphore descriptors")
         .def_rw("cbs", &tt::tt_metal::ProgramDescriptor::cbs, "Collection of command buffer descriptors")
         .def_rw(
