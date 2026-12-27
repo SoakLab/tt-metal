@@ -1,0 +1,209 @@
+# 윈도우용 TT-Metalium, TT-NN, TT-LLK
+
+이 가지는 [tt-metal](https://github.com/tenstorrent/tt-metal)을 **윈도우 11로 옮긴 것이고,
+[tt-wind](https://github.com/luxlith/tt-wind) 드라이버와 함께** Blackhole p100, p150 카드를 씁니다. 개인이 만드는
+프로젝트이며 Tenstorrent가 만들거나 지원하지 않습니다. [English](README.md)
+
+| 부분 | 무엇인가 | 윈도우에서 |
+|---|---|---|
+| TT-Metalium (`tt_metal/`) | 카드의 코어에서 돌 프로그램을 C++로 만드는 도구 | 됩니다 |
+| [TT-NN](#tt-nn) (`ttnn/`) | 행렬 곱셈과 신경망 계산 함수 모음. 파이썬과 C++에서 씁니다 | 됩니다 |
+| [TT-LLK](#tt-llk) (`tt_metal/tt-llk/`) | 코어 하나의 행렬·벡터 계산 장치를 직접 움직이는 가장 아래쪽 코드 | 됩니다. 시험 모음도 돕니다 |
+| TT-Train (`tt-train/`) | 학습 | 이 가지에는 아직 없습니다 |
+
+- [서로 맞는 버전](#서로-맞는-버전)
+- [빌드](#빌드)
+- [TT-NN](#tt-nn)
+- [TT-LLK](#tt-llk)
+- [시험한 것](#시험한-것)
+- [안 되는 것](#안-되는-것)
+- [문제가 생겼을 때](#문제가-생겼을-때)
+- [출처와 라이선스](#출처와-라이선스)
+
+## 서로 맞는 버전
+
+각 부품은 정해진 버전끼리 맞게 만들어져 있습니다. 이 포트는 원본이 정한 짝을 그대로 지킵니다.
+
+| 부품 | 버전 | 어디에 적혀 있나 |
+|---|---|---|
+| 카드 펌웨어 | 19.18에서 시험했습니다. 19.5부터는 p150a의 코어 140개 중 120개를 씁니다 | |
+| 드라이버 | [tt-wind](https://github.com/luxlith/tt-wind) 100.4.8.0. 리눅스의 tt-kmd 자리를 맡습니다 | |
+| tt-metal 안에 든 tt-umd | 0.9.13. 원본 tt-metal이 정한 버전을 윈도우로 옮긴 것입니다 | `tt_metal/third_party/umd` |
+| 카드용 컴파일러(sfpi) | 7.88.0 | `tt_metal/sfpi-version` |
+| 파이썬 | 3.13, 64비트 | |
+
+그 둘레의 파이썬 도구는 tt-metal 안에 든 tt-umd와 별개인 또 하나의 묶음입니다.
+
+| 묶음 | tt-umd | tt-exalens | tt-smi |
+|---|---|---|---|
+| 원본(리눅스에서 TT-LLK 시험) | 0.9.12 | 0.4.1 | 6.7.0 |
+| 이 포트 | [0.9.17+windows1](https://github.com/luxlith/tt-umd/tree/p100-p150) | [0.4.4+windows1](https://github.com/luxlith/tt-exalens) | tt-wind 설치 프로그램에 들어 있고, 앞의 둘이 필요 없습니다 |
+
+tt-exalens 0.4.4는 정확히 tt-umd 0.9.17을 요구합니다(0.4.1이 0.9.12를 요구하는 것과 같습니다). 다르게 섞으면 맞지 않습니다.
+
+## 빌드
+
+**필요한 것:** 드라이버, Visual Studio 2022 Build Tools(C++ 항목), 파이썬 3.13, Git. 2단계에는 WSL의 우분투도 필요합니다.
+폴더는 `C:\tt\tt-metal`처럼 드라이브 바로 아래 짧은 곳에 두세요. 윈도우는 260자가 넘는 경로를 거절하는데, 여기에는 긴 경로가 있습니다.
+
+**1. 소스 받기**
+
+```bat
+git clone --filter=blob:none -b p150-windows https://github.com/luxlith/tt-metal.git
+cd tt-metal
+git submodule update --init --depth 1 tt_metal/third_party/umd tt_metal/third_party/tracy tt_metal/third_party/tt-cluster-descriptors
+```
+
+**2. 카드용 컴파일러 만들기.** Tenstorrent는 리눅스용만 내놓습니다. [`sfpi/`](sfpi)의 스크립트가 Tenstorrent의 7.88.0 소스를
+받고, [작은 패치](sfpi/windows-host.patch)를 넣고, 윈도우에서 도는 컴파일러를 만듭니다. PC에 아무것도 설치하지 않고 모두
+`~/sfpi-win`에 둡니다. WSL에서 `windows/sfpi` 폴더로 가서 실행합니다.
+
+```bash
+bash 1_fetch.sh
+git -C ~/sfpi-win/src/gcc apply "$PWD/windows-host.patch"
+bash 2_build.sh binutils
+bash 2_build.sh compiler
+bash 3_package.sh
+mkdir -p ../../runtime && cp -r ~/sfpi-win/dist/sfpi ../../runtime/sfpi
+```
+
+**3. TT-NN 만들기.** 보통 명령 창에서 tt-metal 폴더로 가서 실행합니다.
+
+```bat
+windows\configure_ttnn.cmd "C:\Program Files\Python313\python.exe"
+windows\build_ttnn.cmd 8
+```
+
+숫자는 동시에 컴파일할 파일 수입니다. 빌드는 낮은 우선순위로 돕니다. 끝나면 `ttnn\ttnn`에 `_ttnn.pyd`가 놓입니다.
+
+**파이썬 없이 C++ 부분과 예제만** 만들려면:
+
+```bat
+windows\configure_metal.cmd "C:\Program Files\Python313\python.exe"
+windows\build_metal.cmd 8 metal_example_add_2_integers_in_compute
+```
+
+## TT-NN
+
+TT-NN은 소스 폴더에서 바로 씁니다. 설치 꾸러미는 아직 없습니다.
+
+```bat
+py -3.13 -m venv C:\tt\venv
+C:\tt\venv\Scripts\activate
+pip install numpy loguru networkx graphviz pyyaml click ml_dtypes
+
+set TT_METAL_HOME=C:\tt\tt-metal
+set TT_METAL_RUNTIME_ROOT=C:\tt\tt-metal
+set PYTHONPATH=C:\tt\tt-metal\ttnn;C:\tt\tt-metal\tools
+set PYTHONUTF8=1
+set TT_METAL_CACHE=C:\tt\cache
+
+python C:\tt\tt-metal\windows\ttnn_hello.py
+```
+
+코어 수와 `Test Passed`가 나오면 됩니다. [`ttnn_hello.py`](ttnn_hello.py)는 짧고, 처음부터 끝까지의 순서를 보여 줍니다: 카드를 열고,
+행렬 두 개를 카드에 올리고, 곱하고, 답을 읽습니다.
+
+알아 두면 좋은 것:
+
+- **프로그램을 처음 돌릴 때는 느립니다.** 코어에서 돌 코드를 그때 컴파일하기 때문입니다. 한 번 만든 것은 `TT_METAL_CACHE`에 남아
+  다음부터 다시 씁니다. 이 폴더의 경로는 짧게 하세요.
+- **한 번에 한 프로그램만 카드를 씁니다.** 두 번째 프로그램은 첫 번째가 카드를 닫을 때까지 기다립니다.
+- **카드를 다시 시작한 뒤 첫 프로그램**은 카드의 이더넷을 기다리느라 40초까지 걸립니다.
+- 원본의 `pyproject.toml`은 numpy 2보다 낮은 버전을 요구합니다. 파이썬 3.13 윈도우용으로는 그런 numpy가 없어서, 이 포트는
+  numpy 2로 쓰고 시험했습니다.
+- 윈도우에서 `pip install ttnn`은 안 됩니다. PyPI에는 리눅스용만 있습니다.
+- PyTorch는 없어도 됩니다. 예제처럼 numpy 배열로 데이터를 만들 수 있습니다.
+- 함수 이름과 인자는 원본과 같습니다. 원본의
+  [설명서](https://docs.tenstorrent.com/tt-metal/latest/ttnn/index.html)를 그대로 보면 됩니다.
+
+## TT-LLK
+
+따로 빌드할 것은 없습니다. 카드용 프로그램을 만들 때마다 함께 컴파일됩니다. 시험 모음은 tt-metal을 거치지 않고 카드와 직접
+이야기하므로 파이썬 환경을 따로 만듭니다.
+
+```bat
+py -3.13 -m venv C:\tt\venv-llk
+C:\tt\venv-llk\Scripts\activate
+pip install --find-links C:\tt\wheels "tt-umd==0.9.17+windows1" "tt-exalens==0.4.4+windows1"
+pip install --extra-index-url https://download.pytorch.org/whl/cpu torch numpy pandas pyarrow pytest==9.0.3 pytest-xdist==3.8.0 pytest-timeout==2.4.0 filelock loguru pydantic ml_dtypes
+
+set CHIP_ARCH=blackhole
+set RUNNER_TEMP=C:\tt\llk
+set PYTHONUTF8=1
+cd C:\tt\tt-metal\tt_metal\tt-llk\tests\python_tests
+```
+
+`C:\tt\wheels`는 [tt-exalens 포크](https://github.com/luxlith/tt-exalens)에서 받은 설치 꾸러미 두 개를 둔 폴더입니다.
+
+```bat
+rem 카드 없이 컴파일만
+python -m pytest --compile-producer -q -n 4 test_matmul_unpack_tilize.py
+
+rem 카드에서 실행
+python ..\..\..\..\windows\llk_tests.py -q test_matmul_unpack_tilize.py
+```
+
+**카드에서 돌릴 때는 꼭 [`llk_tests.py`](llk_tests.py)로 돌리세요.** tt-metal은 카드를 쓰는 동안 "사용 중" 잠금을 잡는데,
+tt-exalens는 이 잠금을 보지 않습니다. 잠금 없이 시험을 돌리면 다른 프로그램이 계산하고 있는 코어를 꺼 버립니다. 이 스크립트가
+잠금을 잡고, 카드가 쓰이는 중이면 기다렸다가, 나머지를 pytest에 넘깁니다.
+
+잘못 만든 시험은 코어를 멈추게 할 수 있습니다. 그러면 카드를 다시 시작할 때까지 뒤의 시험도, 다른 프로그램도 계산을 못 합니다.
+이 스크립트는 그런 시험을 만나면 거기서 끊고, 어느 시험인지 알려 주고, 다른 프로그램에 카드를 넘기기 전에 다시 시작합니다.
+
+컴파일을 시작할 때마다 앞서 컴파일해 둔 것은 지워집니다. 따로 남기려면 `RUNNER_TEMP`를 다른 폴더로 바꾸세요.
+
+## 시험한 것
+
+PC 한 대, p150a 한 장에서 확인했습니다(펌웨어 19.18, 코어 120개, tt-wind 100.4.8.0, PCIe Gen4 x4, 윈도우 11).
+
+| 부분 | 돌려 본 것 | 결과 |
+|---|---|---|
+| TT-Metalium | 예제 프로그램 14개 | 모두 통과 |
+| TT-NN | 8192 x 8192까지의 행렬 곱셈을 PC의 답과 비교 | 맞음. 짧게 돌렸을 때 120~128 TFLOPS(HiFi4, 가장 정밀한 계산 방식) |
+| TT-NN | 카드 메모리 32.2GB를 채운 뒤 모두 되읽기 | 틀린 값 없음 |
+| TT-NN | TT-NN으로 다시 쓴 AI 모델 multilingual-e5-base(문장을 숫자로 바꾸는 모델) | 맞음. 1초에 문장 3500~4100개 |
+| TT-LLK | 시험 2,334개. Blackhole용 시험 함수마다 6개까지 무작위로 뽑음 | 아래 표 |
+
+TT-LLK 시험은 모두 264,342개이고, 2,334개는 그 일부를 뽑은 것입니다. 전체를 돌려 보지는 않았습니다.
+
+| | 개수 |
+|---|---|
+| 통과 | 2,111 |
+| 원본이 "실패하는 것이 맞다"고 표시해 둔 대로 실패(`xfail`) | 9 |
+| 원본의 규칙에 따라 건너뜀 | 178 |
+| 컴파일 안 됨: `test_deepseek_moe_gate.py`. 경로가 260자를 넘음 | 27 |
+| 실패. 카드의 계산이 틀린 것은 하나도 없음([목록](#안-되는-것)) | 9 |
+
+확인하지 못한 것: p100, p300, 카드 여러 장, 윈도우 10, 몇 시간을 넘는 연속 계산, 글을 쓰는 언어 모델, TT-NN의 나머지 함수 하나하나.
+
+## 안 되는 것
+
+- 원본에도 리눅스용만 있는 것: 성능 분석기(Tracy), PC 여러 대를 묶어 쓰기, 시뮬레이터, 일부 도구.
+- PyTorch 모델을 그대로 돌리는 것. TT-NN으로 다시 써야 합니다. 그 일을 자동으로 해 주는 TT-Forge는 아직 옮기지 않았습니다.
+- TT-LLK 시험 가운데:
+  - `test_deepseek_moe_gate.py`는 컴파일되지 않습니다. 헤더 하나가 `../`를 일곱 번 붙여 다른 헤더를 부르는데, 폴더를 어디에 두어도
+    그 경로가 260자를 넘습니다.
+  - `test_eltwise_unary_sfpu_polygamma_order`는 이 버전의 원본에 없는 인자를 넘깁니다. 윈도우와 상관없습니다.
+  - 속도 보고서의 바로가기 `perf_data/latest`는 관리자이거나 윈도우의 개발자 모드일 때만 만들 수 있습니다. 시험 세 개가 이것을
+    찾습니다. 보고서 자체는 만들어집니다.
+  - 도구를 검사하는 시험 두 개는 리눅스식 경로를 기대하고, 하나는 `junitparser` 꾸러미가 있어야 합니다.
+
+## 문제가 생겼을 때
+
+| 보이는 것 | 할 일 |
+|---|---|
+| `Cannot create file`, `Failed to rename temporary file`, `C1083`, 또는 있는 파일을 없다고 함 | 경로가 260자를 넘은 것입니다. 소스 폴더와 `TT_METAL_CACHE`를 더 짧은 곳에 두세요 |
+| 답은 맞는데 예상보다 훨씬 느림 | 위의 글자가 나왔는지 찾아보세요. 카드용 프로그램을 컴파일하지 못하면 TT-NN이 느린 다른 방법으로 넘어갈 때가 있습니다 |
+| tt-metal을 옛 판과 새 판 사이에서 바꾼 뒤 답이 틀림 | `ttwind-info reset`을 실행하세요. 두 판은 카드 메모리로 가는 통로를 서로 다르게 닫고, 닫힌 통로는 다시 시작해야 열립니다 |
+| 프로그램이 아무것도 안 하고 기다림 | 다른 프로그램이 카드를 쓰고 있습니다. `tt-smi`가 어느 프로그램인지 보여 줍니다 |
+| 카드가 대답하지 않음 | `ttwind-info status`와 `ttwind-info check`로 드라이버가 보는 상태를 확인하고, `ttwind-info reset`으로 카드를 다시 시작하세요 |
+
+## 출처와 라이선스
+
+- tt-metal은 Tenstorrent의 것입니다. 윈도우로 옮기는 일의 대부분은 [InputNamePlz](https://github.com/InputNamePlz/tt-metal)가
+  했습니다. 이 포크는 p150, 펌웨어 19.18, tt-wind 드라이버와의 연결, 그리고 이 안내문을 더했습니다.
+- tt-metal과 고친 부분은 [Apache License 2.0](../LICENSE)입니다.
+  [LICENSE_understanding.txt](../LICENSE_understanding.txt)도 함께 보세요.
+- 2단계의 컴파일러는 GCC와 binutils이고, GNU GPL 3(GCC 실행 라이브러리 예외 포함)입니다. `sfpi/windows-host.patch`는 GCC의 파일을
+  고치는 것이라 같은 라이선스를 따릅니다. 컴파일러 자체는 이 저장소에 들어 있지 않습니다.

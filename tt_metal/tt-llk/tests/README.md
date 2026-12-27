@@ -1,3 +1,7 @@
+> [!IMPORTANT]
+> **On Windows** use [these steps](../../../windows/README.md#tt-llk) ([한국어](../../../windows/README.ko.md#tt-llk)) in place of
+> the setup below, and run tests on a card only through `windows/llk_tests.py`. Below is upstream's text, unchanged.
+
 # Test Infrastructure Guide
 
 To run the test infrastructure, ensure your system has one of the following devices installed:

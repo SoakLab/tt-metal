@@ -1,3 +1,8 @@
+> [!IMPORTANT]
+> **This branch has TT-NN for Windows 11, on the [tt-wind](https://github.com/luxlith/tt-wind) driver.** How to build it, the
+> first program, what was tested and what does not work: [TT-NN on Windows](../windows/README.md#tt-nn) ·
+> [한국어 안내](../windows/README.ko.md#tt-nn). `pip install ttnn` is for Linux only. Below is upstream's text, unchanged.
+
 # TT-NN
 TT-NN is an open-source C++ and Python library of neural network operations, built on top of the TT-Metalium programming model.
 It provides a PyTorch-like interface for running machine learning workloads on Tenstorrent AI accelerators, and serves as the primary high-level API for developing and optimizing ML models on Tenstorrent hardware.

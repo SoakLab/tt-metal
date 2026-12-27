@@ -1,3 +1,13 @@
+> [!IMPORTANT]
+> **This branch is the Windows port of TT-Metalium, TT-NN and TT-LLK, for the [tt-wind](https://github.com/luxlith/tt-wind)
+> driver** (Windows 11, Blackhole p100 and p150). A community project, not made or supported by Tenstorrent.
+>
+> - **Start here: [windows/README.md](windows/README.md)** (matching versions, build, first program, what was tested, what
+>   does not work) · [한국어 안내](windows/README.ko.md)
+> - [TT-NN on Windows](windows/README.md#tt-nn) · [TT-LLK on Windows](windows/README.md#tt-llk)
+>
+> Below is upstream's text for Linux, unchanged.
+
 [![tt-metal CI](https://github.com/tenstorrent/tt-metal/actions/workflows/sanity-tests.yaml/badge.svg)](https://github.com/tenstorrent/tt-metal/actions/workflows/sanity-tests.yaml)
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/tenstorrent/tt-metal)
 

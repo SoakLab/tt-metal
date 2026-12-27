@@ -1,3 +1,8 @@
+> [!IMPORTANT]
+> **This branch has TT-LLK for Windows 11, on the [tt-wind](https://github.com/luxlith/tt-wind) driver, with its tests.** How to
+> run them and which ones were run: [TT-LLK on Windows](../../windows/README.md#tt-llk) ·
+> [한국어 안내](../../windows/README.ko.md#tt-llk). Below is upstream's text, unchanged.
+
 <div align="center">
 <h1>
 
