@@ -1,4 +1,4 @@
-# 윈도우용 TT-Metalium, TT-NN, TT-LLK
+# 윈도우용 TT-Metalium, TT-NN, TT-LLK, TT-Train
 
 이 가지는 [tt-metal](https://github.com/tenstorrent/tt-metal)을 **윈도우 11로 옮긴 것이고,
 [tt-wind](https://github.com/luxlith/tt-wind) 드라이버와 함께** Blackhole p100, p150 카드를 씁니다. 개인이 만드는
@@ -9,12 +9,13 @@
 | TT-Metalium (`tt_metal/`) | 카드의 코어에서 돌 프로그램을 C++로 만드는 도구 | 됩니다 |
 | [TT-NN](#tt-nn) (`ttnn/`) | 행렬 곱셈과 신경망 계산 함수 모음. 파이썬과 C++에서 씁니다 | 됩니다 |
 | [TT-LLK](#tt-llk) (`tt_metal/tt-llk/`) | 코어 하나의 행렬·벡터 계산 장치를 직접 움직이는 가장 아래쪽 코드 | 됩니다. 시험 모음도 돕니다 |
-| TT-Train (`tt-train/`) | 학습 | 이 가지에는 아직 없습니다 |
+| [TT-Train](#tt-train) (`tt-train/`) | AI 모델 학습. 파이썬에서 씁니다 | 카드 한 장에서 됩니다 |
 
 - [서로 맞는 버전](#서로-맞는-버전)
 - [빌드](#빌드)
 - [TT-NN](#tt-nn)
 - [TT-LLK](#tt-llk)
+- [TT-Train](#tt-train)
 - [시험한 것](#시험한-것)
 - [안 되는 것](#안-되는-것)
 - [문제가 생겼을 때](#문제가-생겼을-때)
@@ -98,7 +99,7 @@ windows\build_metal.cmd 8 metal_example_add_2_integers_in_compute
 
 ### 설치해서 쓰기
 
-[배포 페이지](https://github.com/luxlith/tt-metal/releases)의 설치 꾸러미 두 개가 있으면 아무것도 빌드하지 않아도 됩니다. 드라이버,
+[배포 페이지](https://github.com/luxlith/tt-metal/releases)의 설치 꾸러미 `ttnn`과 `ttnn-sfpi`가 있으면 아무것도 빌드하지 않아도 됩니다. 드라이버,
 파이썬 3.13, 마이크로소프트의
 [Visual C++ 재배포 패키지](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)(x64, 대부분의 PC에 이미 있음)가
 필요합니다. 두 파일을 한 폴더에 두세요. 예: `C:\tt\wheels`
@@ -116,6 +117,7 @@ python ttnn_hello.py
 | 꾸러미 | 들어 있는 것 |
 |---|---|
 | `ttnn` | TT-NN과 그 안의 TT-Metalium, 카드에서 돌 코드로 컴파일되는 소스 |
+| `ttml` | [TT-Train](#tt-train). 학습할 때만 필요합니다 |
 | `ttnn-sfpi` | 카드용 컴파일러. [GNU GPL](sfpi/PACKAGE.md)을 따르는 별도의 프로그램입니다. `ttnn`이 필요한 버전을 정확히 지정하고, pip이 함께 설치합니다 |
 
 파이썬 환경의 폴더는 짧게 하세요. `site-packages`까지 90자 이하여야 합니다.
@@ -188,6 +190,28 @@ tt-exalens는 이 잠금을 보지 않습니다. 잠금 없이 시험을 돌리�
 
 컴파일을 시작할 때마다 앞서 컴파일해 둔 것은 지워집니다. 따로 남기려면 `RUNNER_TEMP`를 다른 폴더로 바꾸세요.
 
+## TT-Train
+
+카드에서 AI 모델을 학습합니다. 답을 내는 계산, 틀린 정도에 따라 가중치를 고칠 방향(기울기)을 구하는 계산, 가중치를 고치는
+계산(AdamW, SGD)이 모두 카드에서 돕니다. 파이썬 꾸러미 이름은 `ttml`입니다. TT-NN을 깐 환경에 같은 폴더에서 설치합니다.
+
+```bat
+pip install --find-links C:\tt\wheels ttml==0.81.0.dev20261017+windows1
+python ttml_hello.py
+```
+
+[`ttml_hello.py`](ttml_hello.py)는 작은 신경망을 몇 초 동안 학습하고 `Test Passed`를 찍습니다. 함께 들어 있는 모델(`ttml.models`: GPT-2,
+Llama, Qwen3, DeepSeek)과 학습 도구는 라이브러리가 더 필요합니다: `pip install "ttml[models]"`.
+
+소스 폴더에서 바로 쓰려면 `PYTHONPATH`에 `C:\tt\tt-metal\tt-train\sources\ttml`을 더합니다. C++ 부분은 TT-NN의 파일(`_ttnn.pyd`) 안에 함께
+들어 있어 따로 빌드할 것이 없습니다. 리눅스에서는 따로 된 파일입니다.
+
+이 가지는 TT-Train 자체도 고쳤습니다. 리눅스에서도 같습니다.
+
+- 긴 글에서도 어텐션의 정밀도가 떨어지지 않습니다. 중간 합을 32비트로 둡니다.
+- 고정해 둔 가중치의 기울기는 계산하지 않습니다. LoRA(작은 덧붙임 가중치만 학습하는 방식)에서는 역방향 행렬 곱셈의 대부분이 이것입니다.
+- 어텐션, 손실(cross entropy), 치우침 값의 기울기 계산이 빨라졌습니다.
+
 ## 시험한 것
 
 PC 한 대, p150a 한 장에서 확인했습니다(펌웨어 19.18, 코어 120개, tt-wind 100.4.8.0, PCIe Gen4 x4, 윈도우 11).
@@ -215,7 +239,9 @@ TT-LLK 시험은 모두 264,342개이고, 2,334개는 그 일부를 뽑은 것�
 ## 안 되는 것
 
 - 원본에도 리눅스용만 있는 것: 성능 분석기(Tracy), PC 여러 대를 묶어 쓰기, 시뮬레이터, 일부 도구.
-- PyTorch 모델을 그대로 돌리는 것. TT-NN으로 다시 써야 합니다. 그 일을 자동으로 해 주는 TT-Forge는 아직 옮기지 않았습니다.
+- 이 꾸러미만으로 PyTorch 모델을 그대로 돌리는 것. 이 위에 [윈도우용 TT-Forge](https://github.com/luxlith/tt-forge/blob/windows/windows/README.ko.md)를
+  깔면 모델을 고치지 않고 돌릴 수 있습니다. 커널을 파이썬으로 직접 쓰려면
+  [윈도우용 TT-Lang](https://github.com/luxlith/tt-lang/blob/windows/windows/README.ko.md)을 씁니다.
 - TT-LLK 시험 가운데:
   - `test_deepseek_moe_gate.py`는 컴파일되지 않습니다. 헤더 하나가 `../`를 일곱 번 붙여 다른 헤더를 부르는데, 폴더를 어디에 두어도
     그 경로가 260자를 넘습니다.

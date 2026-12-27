@@ -1,4 +1,4 @@
-# TT-Metalium, TT-NN and TT-LLK on Windows
+# TT-Metalium, TT-NN, TT-LLK and TT-Train on Windows
 
 This branch is the port of [tt-metal](https://github.com/tenstorrent/tt-metal) to **Windows 11, for the
 [tt-wind](https://github.com/luxlith/tt-wind) driver** and Blackhole p100 and p150 cards. A community project, not made or
@@ -9,12 +9,13 @@ supported by Tenstorrent. [한국어](README.ko.md)
 | TT-Metalium (`tt_metal/`) | programs for the cores of the card, in C++ | works |
 | [TT-NN](#tt-nn) (`ttnn/`) | matrix and neural network functions, for Python and C++ | works |
 | [TT-LLK](#tt-llk) (`tt_metal/tt-llk/`) | the code that drives the matrix and vector units of one core | works, and so do its tests |
-| TT-Train (`tt-train/`) | training | not in this branch yet |
+| [TT-Train](#tt-train) (`tt-train/`) | training of models, for Python | works on one card |
 
 - [Versions that belong together](#versions-that-belong-together)
 - [Build](#build)
 - [TT-NN](#tt-nn)
 - [TT-LLK](#tt-llk)
+- [TT-Train](#tt-train)
 - [What has been tested](#what-has-been-tested)
 - [What does not work](#what-does-not-work)
 - [When something goes wrong](#when-something-goes-wrong)
@@ -101,7 +102,7 @@ windows\build_metal.cmd 8 metal_example_add_2_integers_in_compute
 
 ### Install
 
-With the two packages of the [releases](https://github.com/luxlith/tt-metal/releases), nothing has to be built. Needed are the
+With the packages `ttnn` and `ttnn-sfpi` of the [releases](https://github.com/luxlith/tt-metal/releases), nothing has to be built. Needed are the
 driver, Python 3.13 and Microsoft's
 [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) (x64), which most PCs have.
 Put both files into one folder, for example `C:\tt\wheels`:
@@ -119,6 +120,7 @@ python ttnn_hello.py
 | Package | What is in it |
 |---|---|
 | `ttnn` | TT-NN with TT-Metalium inside, and the sources that are compiled for the card |
+| `ttml` | [TT-Train](#tt-train). Only needed for training |
 | `ttnn-sfpi` | the compiler for the card, a program of its own [under the GNU GPL](sfpi/PACKAGE.md). `ttnn` asks for exactly the version it needs, and pip installs it along |
 
 Keep the folder of the environment short, at most 90 characters up to and with `site-packages`.
@@ -192,6 +194,28 @@ program gets it.
 
 Each new compilation deletes what an earlier one has left. To keep it, set `RUNNER_TEMP` to another folder.
 
+## TT-Train
+
+It trains models on the card: the forward pass, the gradients and the optimizers (AdamW, SGD) all run there. The Python package
+is called `ttml`. Install it into the environment of TT-NN, from the same folder of wheels:
+
+```bat
+pip install --find-links C:\tt\wheels ttml==0.81.0.dev20261017+windows1
+python ttml_hello.py
+```
+
+[`ttml_hello.py`](ttml_hello.py) trains a small network in some seconds and prints `Test Passed`. The models that come with
+the package (`ttml.models`: GPT-2, Llama, Qwen3, DeepSeek) and its trainers need more libraries: `pip install "ttml[models]"`.
+
+From the source folder, add `C:\tt\tt-metal\tt-train\sources\ttml` to `PYTHONPATH`. Its C++ part is inside the module of TT-NN
+(`_ttnn.pyd`), so there is nothing more to build. On Linux it is a file of its own.
+
+This branch also changes TT-Train itself, for Linux as well:
+
+- Attention over long sequences keeps its precision. The running sums are kept in 32 bits.
+- Gradients of frozen weights are not computed any more. With LoRA those are most of the matrix products of the backward pass.
+- Attention, the cross entropy loss and the gradient of the bias take less time.
+
 ## What has been tested
 
 On one PC with one p150a (firmware 19.18, 120 cores, tt-wind 100.4.8.0, PCIe Gen4 x4, Windows 11):
@@ -220,7 +244,9 @@ rest of TT-NN's functions one by one.
 ## What does not work
 
 - What upstream has for Linux only: the profiler (Tracy), several PCs together, the simulators, some tools.
-- PyTorch models as they are. They have to be rewritten for TT-NN. TT-Forge, which does that by itself, is not ported.
+- PyTorch models as they are, with this package alone. [TT-Forge for Windows](https://github.com/luxlith/tt-forge/tree/windows/windows)
+  runs them on top of it without rewriting, and
+  [TT-Lang for Windows](https://github.com/luxlith/tt-lang/tree/windows/windows) is for writing your own kernels in Python.
 - Tests of TT-LLK:
   - `test_deepseek_moe_gate.py` does not compile. One of its headers includes another one with seven times `../`, and the
     path becomes longer than 260 characters, wherever the folder is.

@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Packs TT-NN and the compiler for the card into two wheels, so that pip can install them and keeps their versions together.
+"""Packs TT-NN, the compiler for the card and TT-Train into wheels, so that pip can install them and keeps their versions together.
 
-  python windows/make_wheel.py <output folder> [ttnn] [sfpi]      run it with the Python that TT-NN was built for
+  python windows/make_wheel.py <output folder> [ttnn] [sfpi] [ttml]      run it with the Python that TT-NN was built for
 
 ttnn            what windows/build_ttnn.cmd built, with the sources that are compiled for the card while a program runs
 ttnn-sfpi       the compiler in runtime/sfpi. It goes into the folder of ttnn, and ttnn asks for exactly its version. It is a
                 package of its own because it is GCC, under the GNU GPL
+
+ttml            TT-Train: its Python part and the sources that are compiled for the card. The part in C++ is inside the module of
+                ttnn, if that was built with it, so it asks for exactly this ttnn
 
 The version is the one of upstream that this branch comes from, with "+windows1" behind it.
 """
@@ -121,6 +124,21 @@ def ttnn(out):
     write_wheel(out, "ttnn", VERSION, f"{PYTHON}-{PYTHON}-win_amd64", headers, (ROOT / "windows/README.md").read_text(encoding="utf-8"), files)
 
 
+def ttml(out):
+    module = ROOT / "ttnn/ttnn/_ttnn.pyd"
+    if not module.is_file() or b"PyInit__ttml" not in module.read_bytes():
+        sys.exit("There is no ttnn\\ttnn\\_ttnn.pyd with TT-Train in it. See step 3 of windows\\README.md.")
+    files = matches("tt-train/sources/ttml/ttml", ["**/*.py"], "ttml")
+    files |= matches("tt-train/sources/ttml/metal", ["**/*.hpp", "**/*.h", "**/kernels/**/*.cpp"], "ttnn/tt-train/sources/ttml/metal")
+    files[f"ttml-{VERSION}.dist-info/licenses/LICENSE"] = ROOT / "tt-train/LICENSE"
+    extras = {"models": ["pyyaml", "safetensors", "torch", "tqdm", "transformers"], "data": ["datasets", "transformers"]}
+    headers = ["Summary: TT-Train, training on Tenstorrent cards (Windows port for the tt-wind driver)", "License: Apache-2.0",
+               f"Requires-Python: =={sys.version_info[0]}.{sys.version_info[1]}.*", f"Requires-Dist: ttnn=={VERSION}", "Requires-Dist: ml_dtypes"]
+    for extra, names in extras.items():
+        headers += [f"Provides-Extra: {extra}", *(f'Requires-Dist: {name}; extra == "{extra}"' for name in names)]
+    write_wheel(out, "ttml", VERSION, "py3-none-win_amd64", headers, (ROOT / "windows/README.md").read_text(encoding="utf-8"), files)
+
+
 def sfpi(out):
     folder = ROOT / "runtime/sfpi"
     if not (folder / "compiler/bin/riscv-tt-elf-g++.exe").is_file():
@@ -135,7 +153,7 @@ def sfpi(out):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2 or not set(sys.argv[2:]) <= {"ttnn", "sfpi"}:
+    if len(sys.argv) < 2 or not set(sys.argv[2:]) <= {"ttnn", "sfpi", "ttml"}:
         sys.exit(__doc__)
     for part in sys.argv[2:] or ["sfpi", "ttnn"]:
         globals()[part](pathlib.Path(sys.argv[1]))
