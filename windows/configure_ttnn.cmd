@@ -7,4 +7,7 @@ cd /d %~dp0..
 set PYTHONUTF8=1
 set "PY=%~1"
 set "PY=%PY:\=/%"
-cmake --preset windows -G Ninja -A "" -B .build/ttnn -DCMAKE_BUILD_TYPE=Release -DBUILD_PROGRAMMING_EXAMPLES=OFF "-DPython3_EXECUTABLE=%PY%" "-DPython_EXECUTABLE=%PY%" -DTT_SKIP_HW_TOOLCHAIN=OFF "-DTT_SFPI_ROOT=%CD:\=/%/runtime/sfpi" %2 %3 %4 %5 %6 %7 %8 %9
+set "BOOST="
+for /f "usebackq delims=" %%b in (`call "%~1" windows\get_boost.py`) do set "BOOST=%%b"
+if not defined BOOST exit /b 1
+cmake --preset windows -G Ninja -A "" -B .build/ttnn -DCMAKE_BUILD_TYPE=Release -DBUILD_PROGRAMMING_EXAMPLES=OFF "-DPython3_EXECUTABLE=%PY%" "-DPython_EXECUTABLE=%PY%" -DTT_SKIP_HW_TOOLCHAIN=OFF "-DTT_SFPI_ROOT=%CD:\=/%/runtime/sfpi" "-DCPM_Boost_SOURCE=%BOOST%" %2 %3 %4 %5 %6 %7 %8 %9

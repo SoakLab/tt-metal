@@ -7,6 +7,8 @@ set(HAL_GENERATED_DIR ${CMAKE_CURRENT_SOURCE_DIR}/generated)
 set(DEV_MSGS_CODEGEN_COMMAND ${DEV_MSGS_CODEGEN_SH})
 if(CMAKE_HOST_WIN32)
     find_program(BASH_EXECUTABLE bash REQUIRED)
+    # PYTHON: Windows has no python3. The program of that name only opens the Microsoft Store.
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
     # PYTHONUTF8: codegen.py reads UTF-8 sources; don't let a non-UTF-8 ANSI
     # codepage (e.g. cp949) break it.
     set(DEV_MSGS_CODEGEN_COMMAND
@@ -14,6 +16,7 @@ if(CMAKE_HOST_WIN32)
         -E
         env
         PYTHONUTF8=1
+        "PYTHON=${Python3_EXECUTABLE}"
         ${BASH_EXECUTABLE}
         ${DEV_MSGS_CODEGEN_SH}
     )

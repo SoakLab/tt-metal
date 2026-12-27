@@ -11,7 +11,7 @@ OUT_DIR="$2"
 # When omitted, all files are regenerated (backward compatible).
 SINGLE_INDEX="${3:-all}"
 
-PYTHON=python3
+PYTHON=${PYTHON:-python3}
 SCRIPT="$(realpath --relative-to "$SRC_ROOT" "${BASH_SOURCE[0]}")"
 SCRIPT_PY="$(dirname ${BASH_SOURCE[0]})/codegen.py"
 YEAR=$(date +%Y)
@@ -70,7 +70,7 @@ EOF
 // It should not be used anywhere else.
 EOF
 
-    if ! $PYTHON "${SCRIPT_PY}" \
+    if ! "$PYTHON" "${SCRIPT_PY}" \
                  --append_mode \
                  --driver_ns="::tt::tt_metal::hal_structs" \
                  --driver_include_path="llrt/struct_view_driver.hpp" \

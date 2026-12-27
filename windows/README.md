@@ -47,6 +47,11 @@ tt-exalens 0.4.4 asks for exactly tt-umd 0.9.17, as 0.4.1 asks for 0.9.12. Other
 step 2. Put the folder near the root of a drive, for example `C:\tt\tt-metal`: Windows refuses paths of more than 260
 characters, and some here are long.
 
+**Python must be 3.13,** also when newer versions are on the PC. `python` alone starts whichever version comes first in the
+`PATH`, often the newest. So this guide names the version: `py -3.13`, or the full path. `py -0p` lists what is installed.
+Python 3.14 and 3.15 were not tried, and the tests of TT-LLK cannot use them: they need fastnumbers 5.1.1, which has no
+Windows package for them.
+
 **1. Get the source.**
 
 ```bat
@@ -68,7 +73,8 @@ bash 3_package.sh
 mkdir -p ../../runtime && cp -r ~/sfpi-win/dist/sfpi ../../runtime/sfpi
 ```
 
-**3. Build TT-NN.** In a normal command prompt, in the folder of tt-metal:
+**3. Build TT-NN.** In a normal command prompt, in the folder of tt-metal. The first line also gets the sources of the
+libraries, among them Boost (91 MB):
 
 ```bat
 windows\configure_ttnn.cmd "C:\Program Files\Python313\python.exe"
@@ -77,6 +83,12 @@ windows\build_ttnn.cmd 8
 
 The number is how many files are compiled at the same time. The build runs with low priority. At the end it puts
 `_ttnn.pyd` into `ttnn\ttnn`.
+
+**4. Make the packages,** if you want to install it elsewhere:
+
+```bat
+py -3.13 windows\make_wheel.py C:\tt\wheels
+```
 
 **Only the C++ part and its examples,** without Python:
 
@@ -87,7 +99,31 @@ windows\build_metal.cmd 8 metal_example_add_2_integers_in_compute
 
 ## TT-NN
 
-TT-NN runs from the source folder. There is no package to install yet.
+### Install
+
+With the two packages of the [releases](https://github.com/luxlith/tt-metal/releases), nothing has to be built. Needed are the
+driver, Python 3.13 and Microsoft's
+[Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) (x64), which most PCs have.
+Put both files into one folder, for example `C:\tt\wheels`:
+
+```bat
+py -3.13 -m venv C:\tt\venv
+C:\tt\venv\Scripts\activate
+pip install --find-links C:\tt\wheels ttnn==0.81.0.dev20261017+windows1
+
+set PYTHONUTF8=1
+set TT_METAL_CACHE=C:\tt\cache
+python ttnn_hello.py
+```
+
+| Package | What is in it |
+|---|---|
+| `ttnn` | TT-NN with TT-Metalium inside, and the sources that are compiled for the card |
+| `ttnn-sfpi` | the compiler for the card, a program of its own [under the GNU GPL](sfpi/PACKAGE.md). `ttnn` asks for exactly the version it needs, and pip installs it along |
+
+Keep the folder of the environment short, at most 90 characters up to and with `site-packages`.
+
+### Run from the source folder
 
 ```bat
 py -3.13 -m venv C:\tt\venv
@@ -114,7 +150,7 @@ Good to know:
 - **The first program after a reset of the card** waits up to 40 seconds for its Ethernet.
 - Upstream's `pyproject.toml` asks for numpy below 2. There is no such numpy for Python 3.13 on Windows, so this port is
   used and tested with numpy 2.
-- `pip install ttnn` does not work on Windows. PyPI has the package for Linux only.
+- `pip install ttnn` without the folder does not work on Windows. PyPI has the package for Linux only.
 - PyTorch is not needed. Tensors can be made from numpy arrays, as in the example.
 - The functions have the names and arguments of upstream. Its
   [documentation](https://docs.tenstorrent.com/tt-metal/latest/ttnn/index.html) holds here too.
@@ -214,3 +250,6 @@ rest of TT-NN's functions one by one.
 - The compiler of step 2 is GCC and binutils, under the GNU GPL 3 with GCC's runtime library exception.
   `sfpi/windows-host.patch` changes files of GCC and is under the same licence. The compiler is not part of this
   repository.
+- The wheel of TT-NN holds the libraries that are linked into it. Their licences are in its folder `licenses`. One of them,
+  libdwarf, is under the LGPL 2.1. It is unchanged. To use TT-NN with a libdwarf of your own, build from this source:
+  `configure_ttnn.cmd` takes the folder of a changed copy as `"-DCPM_libdwarf_SOURCE=<folder>"`, with the quotes.

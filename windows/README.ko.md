@@ -46,6 +46,11 @@ tt-exalens 0.4.4는 정확히 tt-umd 0.9.17을 요구합니다(0.4.1이 0.9.12�
 **필요한 것:** 드라이버, Visual Studio 2022 Build Tools(C++ 항목), 파이썬 3.13, Git. 2단계에는 WSL의 우분투도 필요합니다.
 폴더는 `C:\tt\tt-metal`처럼 드라이브 바로 아래 짧은 곳에 두세요. 윈도우는 260자가 넘는 경로를 거절하는데, 여기에는 긴 경로가 있습니다.
 
+**파이썬은 꼭 3.13이어야 합니다.** PC에 더 새 버전이 함께 있어도 그렇습니다. 그냥 `python`이라고 치면 `PATH`에서 먼저 나오는 버전이
+실행되고, 가장 새 버전일 때가 많습니다. 그래서 이 안내문은 `py -3.13`이나 전체 경로로 버전을 정해 부릅니다. 설치된 버전은 `py -0p`로
+볼 수 있습니다. 파이썬 3.14와 3.15로는 확인하지 않았고, TT-LLK 시험은 쓸 수 없습니다. 꼭 필요한 fastnumbers 5.1.1에 그 버전용 윈도우
+꾸러미가 없습니다.
+
 **1. 소스 받기**
 
 ```bat
@@ -67,7 +72,7 @@ bash 3_package.sh
 mkdir -p ../../runtime && cp -r ~/sfpi-win/dist/sfpi ../../runtime/sfpi
 ```
 
-**3. TT-NN 만들기.** 보통 명령 창에서 tt-metal 폴더로 가서 실행합니다.
+**3. TT-NN 만들기.** 보통 명령 창에서 tt-metal 폴더로 가서 실행합니다. 첫 줄은 라이브러리들의 소스도 받습니다(Boost 91MB 포함).
 
 ```bat
 windows\configure_ttnn.cmd "C:\Program Files\Python313\python.exe"
@@ -75,6 +80,12 @@ windows\build_ttnn.cmd 8
 ```
 
 숫자는 동시에 컴파일할 파일 수입니다. 빌드는 낮은 우선순위로 돕니다. 끝나면 `ttnn\ttnn`에 `_ttnn.pyd`가 놓입니다.
+
+**4. 설치 꾸러미 만들기.** 다른 곳에 설치하려고 할 때만 합니다.
+
+```bat
+py -3.13 windows\make_wheel.py C:\tt\wheels
+```
 
 **파이썬 없이 C++ 부분과 예제만** 만들려면:
 
@@ -85,7 +96,31 @@ windows\build_metal.cmd 8 metal_example_add_2_integers_in_compute
 
 ## TT-NN
 
-TT-NN은 소스 폴더에서 바로 씁니다. 설치 꾸러미는 아직 없습니다.
+### 설치해서 쓰기
+
+[배포 페이지](https://github.com/luxlith/tt-metal/releases)의 설치 꾸러미 두 개가 있으면 아무것도 빌드하지 않아도 됩니다. 드라이버,
+파이썬 3.13, 마이크로소프트의
+[Visual C++ 재배포 패키지](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)(x64, 대부분의 PC에 이미 있음)가
+필요합니다. 두 파일을 한 폴더에 두세요. 예: `C:\tt\wheels`
+
+```bat
+py -3.13 -m venv C:\tt\venv
+C:\tt\venv\Scripts\activate
+pip install --find-links C:\tt\wheels ttnn==0.81.0.dev20261017+windows1
+
+set PYTHONUTF8=1
+set TT_METAL_CACHE=C:\tt\cache
+python ttnn_hello.py
+```
+
+| 꾸러미 | 들어 있는 것 |
+|---|---|
+| `ttnn` | TT-NN과 그 안의 TT-Metalium, 카드에서 돌 코드로 컴파일되는 소스 |
+| `ttnn-sfpi` | 카드용 컴파일러. [GNU GPL](sfpi/PACKAGE.md)을 따르는 별도의 프로그램입니다. `ttnn`이 필요한 버전을 정확히 지정하고, pip이 함께 설치합니다 |
+
+파이썬 환경의 폴더는 짧게 하세요. `site-packages`까지 90자 이하여야 합니다.
+
+### 소스 폴더에서 바로 쓰기
 
 ```bat
 py -3.13 -m venv C:\tt\venv
@@ -112,7 +147,7 @@ python C:\tt\tt-metal\windows\ttnn_hello.py
 - **카드를 다시 시작한 뒤 첫 프로그램**은 카드의 이더넷을 기다리느라 40초까지 걸립니다.
 - 원본의 `pyproject.toml`은 numpy 2보다 낮은 버전을 요구합니다. 파이썬 3.13 윈도우용으로는 그런 numpy가 없어서, 이 포트는
   numpy 2로 쓰고 시험했습니다.
-- 윈도우에서 `pip install ttnn`은 안 됩니다. PyPI에는 리눅스용만 있습니다.
+- 윈도우에서 폴더를 알려 주지 않은 `pip install ttnn`은 안 됩니다. PyPI에는 리눅스용만 있습니다.
 - PyTorch는 없어도 됩니다. 예제처럼 numpy 배열로 데이터를 만들 수 있습니다.
 - 함수 이름과 인자는 원본과 같습니다. 원본의
   [설명서](https://docs.tenstorrent.com/tt-metal/latest/ttnn/index.html)를 그대로 보면 됩니다.
@@ -207,3 +242,6 @@ TT-LLK 시험은 모두 264,342개이고, 2,334개는 그 일부를 뽑은 것�
   [LICENSE_understanding.txt](../LICENSE_understanding.txt)도 함께 보세요.
 - 2단계의 컴파일러는 GCC와 binutils이고, GNU GPL 3(GCC 실행 라이브러리 예외 포함)입니다. `sfpi/windows-host.patch`는 GCC의 파일을
   고치는 것이라 같은 라이선스를 따릅니다. 컴파일러 자체는 이 저장소에 들어 있지 않습니다.
+- TT-NN의 설치 꾸러미에는 함께 묶인 라이브러리가 들어 있고, 그 라이선스는 꾸러미의 `licenses` 폴더에 있습니다. 그중 libdwarf는
+  LGPL 2.1이고, 고치지 않은 원본입니다. 다른 libdwarf로 바꿔 쓰려면 이 소스로 다시 빌드하면 됩니다. `configure_ttnn.cmd`에 고친
+  사본의 폴더를 `"-DCPM_libdwarf_SOURCE=<폴더>"`로 넘깁니다(따옴표까지 써야 합니다).

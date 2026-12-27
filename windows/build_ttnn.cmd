@@ -3,6 +3,8 @@ rem Builds ttnn and puts its Python module in place. Usage: windows\build_ttnn.c
 call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 cd /d %~dp0..
 set PYTHONUTF8=1
+rem Leave the folder of this build out of the names of source files in error messages.
+set "_CL_=/d1trimfile:%CD%\"
 set "JOBS=%~1"
 if "%JOBS%"=="" set JOBS=8
 rem Ninja reads the list of headers from the messages of cl.exe. In UTF-8 (chcp 65001) it does not know the translated
