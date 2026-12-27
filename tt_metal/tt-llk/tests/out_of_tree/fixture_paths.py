@@ -32,7 +32,7 @@ def cpp_source(name: str) -> str:
     path = FIXTURE_ROOT / "sources" / name
     if not path.is_file():
         raise FileNotFoundError(path)
-    return str(path)
+    return path.as_posix()
 
 
 def helpers_tree() -> Path:

@@ -1,7 +1,6 @@
 # SPDX-FileCopyrightText: © 2025 Tenstorrent AI ULC
 # SPDX-License-Identifier: Apache-2.0
 
-import fcntl
 import glob
 import os
 import re
@@ -152,6 +151,7 @@ class TestConfig:
     # Sources directories
     LLK_ROOT: ClassVar[Path]
     TESTS_WORKING_DIR: ClassVar[Path]
+    SFPI_DIR: ClassVar[Path]
     TOOL_PATH: ClassVar[Path]
 
     HELPERS: ClassVar[Path]
@@ -390,7 +390,11 @@ class TestConfig:
 
         TestConfig.LLK_ROOT = sources_path
         TestConfig.TESTS_WORKING_DIR = TestConfig.LLK_ROOT / "tests"
-        TestConfig.TOOL_PATH = TestConfig.LLK_ROOT / "tests/sfpi/compiler/bin"
+        TestConfig.SFPI_DIR = TestConfig.TESTS_WORKING_DIR / "sfpi"
+        if not TestConfig.SFPI_DIR.is_dir():
+            # In a built tt-metal checkout the same release is already unpacked for the kernels.
+            TestConfig.SFPI_DIR = TestConfig.LLK_ROOT.parents[1] / "runtime/sfpi"
+        TestConfig.TOOL_PATH = TestConfig.SFPI_DIR / "compiler/bin"
 
         TestConfig.HELPERS = TestConfig.TESTS_WORKING_DIR / "helpers"
         TestConfig.RISCV_SOURCES = TestConfig.TESTS_WORKING_DIR / "helpers/src"
@@ -570,7 +574,7 @@ class TestConfig:
         )
         TestConfig.INCLUDES = (
             [
-                "-Isfpi/include",
+                f"-I{TestConfig.SFPI_DIR / 'include'}",
                 # Relative to tests/ (compile cwd), not pytest's cwd.
                 *[
                     f"-I{p}"
@@ -968,6 +972,7 @@ class TestConfig:
         # test_name is the C++ driver path; keep a sources/<basename> artefact
         # key so we don't mkdir through a .cpp file.
         if os.path.isabs(test_name):
+            test_name = Path(test_name).as_posix()  # Windows: / instead of \
             TestConfig._reject_unsafe_cpp_include_path(test_name)
             self.test_source_path = test_name
             self.test_name = TestConfig._safe_artefact_key(test_name)
@@ -1208,15 +1213,8 @@ class TestConfig:
                 )
 
     def collect_hash(self):
-        lock_file = TEMP_DIR / "tt-llk-build-print.lock"
-        lock_file.touch(exist_ok=True)
-
-        with open(lock_file, "w") as lock:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-            try:
-                logger.debug("Variant hash: {}", self.variant_id)
-            finally:
-                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        with FileLock(TEMP_DIR / "tt-llk-build-print.lock"):
+            logger.debug("Variant hash: {}", self.variant_id)
 
         pytest.skip()
 
@@ -1437,11 +1435,18 @@ class TestConfig:
             )
 
             if TestConfig.WITH_COVERAGE:
-                compile_command = (  # coverage.o : coverage.cpp
-                    f"{TestConfig.GXX} {TestConfig.ARCH_NON_COMPUTE} {TestConfig.OPTIONS_ALL} {local_non_coverage} "
-                    f'-fno-strict-aliasing -c -o {shared_obj_dir / "coverage.o"} {TestConfig.RISCV_SOURCES / "coverage.cpp"}'
+                compile_command = TestConfig._argv(  # coverage.o : coverage.cpp
+                    [TestConfig.GXX],
+                    TestConfig.ARCH_NON_COMPUTE,
+                    TestConfig.OPTIONS_ALL,
+                    local_non_coverage,
+                    "-fno-strict-aliasing -c -o",
+                    [
+                        shared_obj_dir / "coverage.o",
+                        TestConfig.RISCV_SOURCES / "coverage.cpp",
+                    ],
                 )
-                logger.trace(compile_command)
+                logger.trace(shlex.join(compile_command))
                 run_shell_command(compile_command, TestConfig.TESTS_WORKING_DIR)
 
             if TestConfig.CHIP_ARCH != ChipArchitecture.QUASAR:
@@ -1452,14 +1457,24 @@ class TestConfig:
                 )
                 if TestConfig.ENABLE_PERF_COUNTERS:
                     perf_cnt_flag += "-DPERF_COUNTERS_COMPILED "
-                compile_command = (  # brisc.elf : brisc.cpp
-                    f"{TestConfig.GXX} {TestConfig.ARCH_NON_COMPUTE} {TestConfig.OPTIONS_ALL} {TestConfig.OPTIONS_LINK} {local_non_coverage} "
-                    f'{"-DCOVERAGE " if TestConfig.WITH_COVERAGE else ""}'
-                    f"{perf_cnt_flag}"
-                    f'-T{local_memory_layout_ld} -T{TestConfig.LINKER_SCRIPTS / "brisc.ld"} -T{TestConfig.LINKER_SCRIPTS / "sections.ld"} '
-                    f'-o {shared_elf_dir / "brisc.elf"} {TestConfig.RISCV_SOURCES / "brisc.cpp"}'
+                compile_command = TestConfig._argv(  # brisc.elf : brisc.cpp
+                    [TestConfig.GXX],
+                    TestConfig.ARCH_NON_COMPUTE,
+                    TestConfig.OPTIONS_ALL,
+                    TestConfig.OPTIONS_LINK,
+                    local_non_coverage,
+                    "-DCOVERAGE" if TestConfig.WITH_COVERAGE else "",
+                    perf_cnt_flag,
+                    [
+                        f"-T{local_memory_layout_ld}",
+                        f"-T{TestConfig.LINKER_SCRIPTS / 'brisc.ld'}",
+                        f"-T{TestConfig.LINKER_SCRIPTS / 'sections.ld'}",
+                        "-o",
+                        shared_elf_dir / "brisc.elf",
+                        TestConfig.RISCV_SOURCES / "brisc.cpp",
+                    ],
                 )
-                logger.trace(compile_command)
+                logger.trace(shlex.join(compile_command))
                 run_shell_command(compile_command, TestConfig.TESTS_WORKING_DIR)
 
             # Mark shared artefacts as complete

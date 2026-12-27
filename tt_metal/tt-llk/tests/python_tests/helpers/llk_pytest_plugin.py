@@ -139,7 +139,8 @@ def _fatal_signal_handler(signum, frame):
 # session is released. Without this, `kill` or Ctrl+\ would terminate the
 # process immediately, leaving the emulator slot orphaned.
 signal.signal(signal.SIGTERM, _fatal_signal_handler)
-signal.signal(signal.SIGQUIT, _fatal_signal_handler)
+if hasattr(signal, "SIGQUIT"):  # not on Windows
+    signal.signal(signal.SIGQUIT, _fatal_signal_handler)
 
 
 def _default_llk_home() -> Path:
@@ -551,8 +552,8 @@ def pytest_configure(config):
         utils_module.prepare_ulp_measure_file()
         # Refresh order folder with setup_files function
         order_processing.setup_files(TestConfig.ARTEFACTS_DIR / "order_records", True)
-        if os.path.exists(log_file):
-            os.remove(log_file)
+        # Emptied, not removed: Windows cannot remove a file that another session has open.
+        open(log_file, "w").close()
 
     else:
         # Workers only need to set their local versions of ORDER_FOLDER_PATH
