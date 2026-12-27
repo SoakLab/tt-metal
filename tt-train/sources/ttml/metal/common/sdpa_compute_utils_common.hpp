@@ -6,7 +6,9 @@
 
 #include <cstdint>
 
+#include "api/compute/bcast.h"
 #include "api/compute/compute_kernel_api.h"
+#include "api/compute/reconfig_data_format.h"
 #include "api/compute/eltwise_unary/exp.h"
 
 #ifdef TRISC_MATH
@@ -226,4 +228,29 @@ inline void sdpa_exp_tile_first_column_scaled_accurate(uint32_t idst) {
     _llk_math_eltwise_unary_sfpu_params_(
         sdpa_scaled_exp_accurate<scaler_fp32, /* ITERATIONS */ 4, /* DST_STRIDE */ 2>, idst, VectorMode::C);
 #endif
+}
+
+// Init for unary_bcast<BroadcastType::COL>(cb, ...) inside a tile_regs_acquire block. It takes the path unary_bcast
+// itself takes for cb (see unary_bcast and unary_bcast_init in api/compute/bcast.h): a CB whose unpack DST format is
+// 32-bit, which UnpackToDestFp32 makes of an FP32 CB, is unpacked to DST (A2D); any other one goes through SrcB (B2D).
+// An init for the other path leaves the math thread waiting for data that never arrives, and the kernel hangs. It
+// reprograms only the UNPACK and MATH MOPs, without unary_bcast_init's sentinel bookkeeping. The A2D path sets SrcA's
+// format to cb's, the B2D path SrcB's; a caller that relies on the previous one reconfigures it afterwards.
+inline void init_unary_bcast_col(uint32_t cb) {
+    bool to_dest = false;
+#if defined(TRISC_UNPACK) || defined(TRISC_MATH)
+    const std::uint32_t dst_format = get_operand_dst_format(cb);
+    to_dest = dst_format == static_cast<std::uint32_t>(DataFormat::Float32) ||
+              dst_format == static_cast<std::uint32_t>(DataFormat::UInt32) ||
+              dst_format == static_cast<std::uint32_t>(DataFormat::Int32);
+#endif
+    if (to_dest) {
+        reconfig_data_format_srca(cb);
+        UNPACK((llk_unpack_A_init<BroadcastType::COL, false, EltwiseBinaryReuseDestType::NONE, true>(false, false, cb)));
+        MATH((llk_math_eltwise_unary_datacopy_init<ckernel::DataCopyType::A2D, DST_ACCUM_MODE, BroadcastType::COL>(cb)));
+    } else {
+        reconfig_data_format_srcb(cb);
+        UNPACK((llk_unpack_A_init<BroadcastType::COL, false, EltwiseBinaryReuseDestType::NONE, false>(false, false, cb)));
+        MATH((llk_math_eltwise_unary_datacopy_init<ckernel::DataCopyType::B2D, DST_ACCUM_MODE, BroadcastType::COL>(cb)));
+    }
 }

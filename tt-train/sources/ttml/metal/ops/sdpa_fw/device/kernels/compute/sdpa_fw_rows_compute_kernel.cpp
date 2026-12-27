@@ -303,7 +303,7 @@ void row_finalize(uint32_t r, uint32_t cb_max, uint32_t cb_sum, uint32_t cb_mm_o
         reconfig_data_format(cb_mm_out, cb_mm_out);
         copy_init(cb_mm_out);
         copy_tile(cb_mm_out, r * vWt + t, 0);
-        init_unary_bcast_col_to_dest(cb_row_sum);
+        init_unary_bcast_col(cb_row_sum);
         unary_bcast<BroadcastType::COL>(cb_row_sum, 0, 1);
         mul_binary_tile_init();
         mul_binary_tile(0, 1, 0);

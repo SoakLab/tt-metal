@@ -110,14 +110,8 @@ void apply_statistics_inplace(const uint32_t cb_attention_weights, const uint32_
 void apply_softmax_statistics_on_dst(const uint32_t scores_reg, const uint32_t cb_intermediates, const uint32_t cb_srca) {
     const uint32_t lse_reg = scores_reg + 1U;
 
-    // Lightweight MOP reinit for unary_bcast<COL> with the A2D unpack-to-DST path, as unary_bcast takes it for a
-    // 32-bit CB. Only reprograms UNPACK and MATH MOPs — does NOT reset MATH-PACK sync or PACK dest,
-    // so it is safe inside an acquire block (unlike the full unary_bcast_init).
-    reconfig_data_format_srca(cb_srca, cb_intermediates);
-    UNPACK((llk_unpack_A_init<BroadcastType::COL, false, EltwiseBinaryReuseDestType::NONE, true>(
-        false, false, cb_intermediates)));
-    MATH((llk_math_eltwise_unary_datacopy_init<ckernel::DataCopyType::A2D, DST_ACCUM_MODE, BroadcastType::COL>(
-        cb_intermediates)));
+    // The init picks the path unary_bcast takes for the CB (here A2D: it is unpacked to DST), and sets SrcA's format
+    init_unary_bcast_col(cb_intermediates);
 
     unary_bcast<BroadcastType::COL>(cb_intermediates, /* tile_idx */ 0, lse_reg);
     reconfig_data_format_srca(cb_intermediates, cb_srca);

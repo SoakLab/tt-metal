@@ -304,18 +304,6 @@ void update_exp_max_diff(uint32_t cb_prev_max_value, uint32_t cb_cur_max_value, 
     cb_push_back(cb_exp_max_diff, onetile);
 }
 
-// Lightweight init for unary_bcast<COL> with B2D datacopy path.
-// Reads column 0 from a CB tile and replicates it to all 32 columns in a DST register.
-// Only reprograms UNPACK and MATH MOPs — safe inside a tile_regs_acquire block.
-// Uses reconfig_data_format_srcb so SrcA format register is preserved for the caller.
-void init_unary_bcast_col(uint32_t cb_col_vec) {
-    reconfig_data_format_srcb(cb_col_vec);
-    UNPACK((llk_unpack_A_init<BroadcastType::COL, false, EltwiseBinaryReuseDestType::NONE, false>(
-        false, false, cb_col_vec)));
-    MATH((llk_math_eltwise_unary_datacopy_init<ckernel::DataCopyType::B2D, DST_ACCUM_MODE, BroadcastType::COL>(
-        cb_col_vec)));
-}
-
 void update_cur_exp_sum_inplace(uint32_t cb_prev_sum_exp, uint32_t cb_cur_sum_exp, uint32_t cb_exp_max_diff) {
     cb_wait_front(cb_prev_sum_exp, onetile);
     cb_wait_front(cb_cur_sum_exp, onetile);
@@ -351,15 +339,6 @@ void update_cur_exp_sum_inplace(uint32_t cb_prev_sum_exp, uint32_t cb_cur_sum_ex
     pack_tile(exp_sum_dst_idx, cb_cur_sum_exp);
     tile_regs_release();
     cb_push_back(cb_cur_sum_exp, onetile);
-}
-
-// The same for a CB that is unpacked to DST (UnpackToDestFp32): unary_bcast then takes the A2D path with unpack to
-// DST, and the init has to match it, as unary_bcast_init's 32-bit branch does.
-void init_unary_bcast_col_to_dest(uint32_t cb_col_vec) {
-    UNPACK((llk_unpack_A_init<BroadcastType::COL, false, EltwiseBinaryReuseDestType::NONE, true>(
-        false, false, cb_col_vec)));
-    MATH((llk_math_eltwise_unary_datacopy_init<ckernel::DataCopyType::A2D, DST_ACCUM_MODE, BroadcastType::COL>(
-        cb_col_vec)));
 }
 
 // Scale prev_mm_out tiles by a column-broadcast factor and L1-accumulate onto cur_mm_out.
