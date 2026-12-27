@@ -1014,11 +1014,10 @@ DPrintServer::Impl::~Impl() {
     stop_print_server_ = true;
 
     // Wait for the thread to end, with a timeout
-    auto future = std::async(std::launch::async, &std::thread::join, print_server_thread_);
     const int join_timeout_sec = debug_server_finish_timeout_sec(env_.get_rtoptions());
-    if (future.wait_for(std::chrono::seconds(join_timeout_sec)) == std::future_status::timeout) {
+    tt::tt_metal::join_with_timeout(*print_server_thread_, std::chrono::seconds(join_timeout_sec), [&] {
         log_fatal(tt::LogMetal, "Timed out waiting on debug print thread to terminate ({}s).", join_timeout_sec);
-    }
+    });
     delete print_server_thread_;
     print_server_thread_ = nullptr;
 

@@ -5,9 +5,12 @@
 #pragma once
 
 #include <algorithm>
+#include <chrono>
+#include <future>
 #include <optional>
 #include <set>
 #include <span>
+#include <thread>
 #include <vector>
 #include <cctype>
 #include <cstdio>
@@ -28,6 +31,11 @@
 #include "llrt/hal.hpp"
 #include "internal/tt-2xx/quasar/error_handling.h"
 #include "internal/tt-2xx/quasar/overlay/remapper_common.hpp"
+
+#ifdef _WIN32
+// Declared here because the macros of windows.h collide with names in the headers above.
+extern "C" __declspec(dllimport) unsigned long __stdcall WaitForSingleObject(void* handle, unsigned long milliseconds);
+#endif
 #include "hostdev/debug_ring_buffer_common.h"
 
 namespace tt::tt_metal {
@@ -493,6 +501,26 @@ inline std::vector<std::string> FormatRingBuffer(
         }
     }
     return FormatRingBuffer(hal, data, {}, core_type);
+}
+
+// Waits up to `timeout` for `thread` to end, then calls `on_timeout` and goes on waiting. The debug servers are
+// torn down while the process exits. In a Windows DLL this is after the system has ended all other threads, and
+// std::async, which needs a thread pool, then fails with STATUS_INVALID_PARAMETER.
+template <typename OnTimeout>
+void join_with_timeout(std::thread& thread, std::chrono::milliseconds timeout, OnTimeout&& on_timeout) {
+#ifdef _WIN32
+    constexpr unsigned long wait_timeout = 258;  // WAIT_TIMEOUT
+    if (WaitForSingleObject(thread.native_handle(), static_cast<unsigned long>(timeout.count())) == wait_timeout) {
+        on_timeout();
+    }
+    thread.join();
+#else
+    auto future = std::async(std::launch::async, &std::thread::join, &thread);
+    if (future.wait_for(timeout) == std::future_status::timeout) {
+        on_timeout();
+    }
+    future.wait();
+#endif
 }
 
 }  // namespace tt::tt_metal
