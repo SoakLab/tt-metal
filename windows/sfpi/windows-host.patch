@@ -49,3 +49,20 @@ diff --git a/gcc/gcc/config/riscv/tt/rvtt.cc b/gcc/gcc/config/riscv/tt/rvtt.cc
    free (buffer);
  }
  
+diff --git a/binutils/include/same-inode.h b/binutils/include/same-inode.h
+--- a/binutils/include/same-inode.h
++++ b/binutils/include/same-inode.h
+@@ -28,10 +28,10 @@
+      && (a).st_dev == (b).st_dev)
+ # elif defined _WIN32 && ! defined __CYGWIN__
+    /* Native Windows.  */
+-   /* stat() and fstat() set st_dev and st_ino to 0 if information about
+-      the inode is not available.  */
++   /* stat() and fstat() always set st_ino to 0, but st_dev is the number of
++      the drive.  (binutils PR ld/34540)  */
+ #  define SAME_INODE(a, b) \
+-    (!((a).st_ino == 0 && (a).st_dev == 0) \
++    ((a).st_ino != 0 \
+      && (a).st_ino == (b).st_ino && (a).st_dev == (b).st_dev)
+ # else
+ #  define SAME_INODE(a, b)    \

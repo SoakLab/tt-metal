@@ -108,6 +108,8 @@ TEMP_DIR = Path(tempfile.gettempdir())
 
 # Mode of the per-user build root: readable by its owner only.
 PRIVATE_DIR_MODE = 0o700
+# Windows has a temp directory for each user, and st_uid is always 0 there.
+USER_ID = os.getuid() if hasattr(os, "getuid") else 0
 
 
 class ProfilerBuild(Enum):
@@ -191,7 +193,7 @@ class TestConfig:
     # directory (often tmpfs) so compile artefacts do not accumulate in RAM and
     # OOM the runner (exit 137). Outside CI the temp directory is shared by every
     # user, so the default root is per user.
-    DEFAULT_ARTEFACTS_PATH: ClassVar[Path] = TEMP_DIR / f"tt-llk-build-{os.getuid()}"
+    DEFAULT_ARTEFACTS_PATH: ClassVar[Path] = TEMP_DIR / f"tt-llk-build-{USER_ID}"
     ARTEFACTS_DIR: ClassVar[Path]
     SHARED_DIR: ClassVar[str]
     SHARED_OBJ_DIR: ClassVar[str]
@@ -560,7 +562,7 @@ class TestConfig:
         except FileExistsError as error:  # a file, or a dangling symlink
             raise refused from error
         info = root.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != USER_ID:
             raise refused
         if stat.S_IMODE(info.st_mode) != PRIVATE_DIR_MODE:
             root.chmod(PRIVATE_DIR_MODE)
@@ -599,7 +601,9 @@ class TestConfig:
         TestConfig.LINKER_SCRIPTS = TestConfig.HELPERS / "ld"
 
         # Toolchain paths
-        TestConfig.GXX = str((TestConfig.TOOL_PATH / "riscv-tt-elf-g++").absolute())
+        TestConfig.GXX = str(
+            toolchain.sfpi_compiler(TestConfig.SFPI_ROOT).absolute()
+        )
         TestConfig.OBJDUMP = str(
             (TestConfig.TOOL_PATH / "riscv-tt-elf-objdump").absolute()
         )

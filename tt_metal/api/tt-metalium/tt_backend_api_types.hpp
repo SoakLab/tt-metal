@@ -6,7 +6,7 @@
 
 // DEPRECATED-FORWARDING-HEADER: <tt-metalium/tt_backend_api_types.hpp> moved to
 // <tt-metalium/data_formats/data_format.hpp>. This forwarding header will be removed after 2027-03-05.
-#ifndef TT_METALIUM_SUPPRESS_DEPRECATED_HEADER_WARNINGS
+#if !defined(TT_METALIUM_SUPPRESS_DEPRECATED_HEADER_WARNINGS) && !defined(_MSC_VER)  // MSVC refuses #warning
 // NOLINTNEXTLINE(clang-diagnostic-#warnings,clang-diagnostic-#pragma-messages)
 #warning \
     "<tt-metalium/tt_backend_api_types.hpp> is deprecated and will be removed after 2027-03-05; include <tt-metalium/data_formats/data_format.hpp> instead (define TT_METALIUM_SUPPRESS_DEPRECATED_HEADER_WARNINGS to silence this message)"
