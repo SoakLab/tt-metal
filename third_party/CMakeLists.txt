@@ -88,6 +88,9 @@ CPMAddPackage(
 )
 
 ensureboosttarget(algorithm)
+# Where Boost was built from its sources, asio brings algorithm and move with it. Those are aliases of
+# targets that are complete already.
+get_target_property(_boost_algorithm_alias Boost::algorithm ALIASED_TARGET)
 # boost/algorithm's string headers reach into these header-only modular libraries;
 # in the modular source tree each needs its include dir wired up explicitly.
 foreach(
@@ -112,11 +115,14 @@ foreach(
         utility
 )
     ensureboosttarget(${_boost_algorithm_dep})
-    target_link_libraries(Boost::algorithm INTERFACE Boost::${_boost_algorithm_dep})
+    if(NOT _boost_algorithm_alias)
+        target_link_libraries(Boost::algorithm INTERFACE Boost::${_boost_algorithm_dep})
+    endif()
 endforeach()
 unset(_boost_algorithm_dep)
 ensureboosttarget(move)
-if(TARGET Boost::config)
+get_target_property(_boost_move_alias Boost::move ALIASED_TARGET)
+if(TARGET Boost::config AND NOT _boost_move_alias)
     # boost/move headers include boost/config.hpp
     target_link_libraries(Boost::move INTERFACE Boost::config)
 endif()
