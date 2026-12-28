@@ -37,7 +37,11 @@ SYSTEM_SFPI_ROOT = Path("/opt/tenstorrent/sfpi")
 # -mcpu=tt-qsr32-vector-tensix (TestConfig.QUASAR_VECTOR_MCPU).
 MIN_SFPI_VERSION = (8, 2, 0)
 
-_COMPILER = Path("compiler") / "bin" / "riscv-tt-elf-g++"
+_COMPILER = (
+    Path("compiler")
+    / "bin"
+    / ("riscv-tt-elf-g++.exe" if os.name == "nt" else "riscv-tt-elf-g++")
+)
 # ``riscv-tt-elf-g++ --version`` starts ``riscv-tt-elf-g++ (tenstorrent/sfpi:8.7.0[1178]) 16.2.0``:
 # the build's name, then the build number in brackets.
 _BANNER_MARK = "tenstorrent/sfpi:"
@@ -92,7 +96,9 @@ def candidate_sfpi_roots(llk_home: Path) -> list[Path]:
     if explicit:
         # Absolute: the compile runs in $LLK_HOME/tests, not in the directory the variable was written for.
         return [Path(explicit).expanduser().absolute()]
-    return [in_tree_sfpi_root(llk_home), SYSTEM_SFPI_ROOT]
+    # In a built tt-metal checkout the same release is already unpacked for the kernels.
+    in_metal = Path(llk_home).absolute().parents[1] / "runtime" / "sfpi"
+    return [in_tree_sfpi_root(llk_home), in_metal, SYSTEM_SFPI_ROOT]
 
 
 def find_sfpi_root(llk_home: Path) -> Optional[Path]:

@@ -2,7 +2,10 @@
 # Builds the host programs of SFPI (binutils, gcc) for Windows. Only the
 # programs: headers and libraries for the card come from the official release.
 set -euo pipefail
-W=${W:-$HOME/sfpi-win}
+V=8.7.0
+BUILD=1171
+W=${W:-$HOME/sfpi-win-$V}
+GCC=$(cat "$W/src/gcc/gcc/BASE-VER")
 T=$W/tools/usr
 HOST=x86_64-w64-mingw32
 OUT=$W/out/compiler
@@ -45,7 +48,7 @@ compiler() {
         --with-native-system-header-dir=/include --disable-libmudflap --disable-libssp --disable-libquadmath \
         --disable-libgomp --disable-nls --disable-plugin --disable-tm-clone-registry --disable-libstdcxx-pch \
         --enable-checking=release --without-isl --enable-multilib --with-abi=ilp32 --with-arch=rv32i \
-        --with-tune=rocket --with-isa-spec=2.2 --with-pkgversion="sfpi 7.88.0, Windows host, unofficial" \
+        --with-tune=rocket --with-isa-spec=2.2 --with-pkgversion="tenstorrent/sfpi:$V-windows[$BUILD]" \
         --with-bugurl=unsupported LDFLAGS="-static" CFLAGS="-O2" CXXFLAGS="-O2"
     # configure cannot ask a linker for Windows whether it takes plugins and says no; ours does (2 = always use it).
     make -j"$J" MAKEINFO=true configure-gcc
@@ -54,7 +57,7 @@ compiler() {
     make -j"$J" MAKEINFO=true all-host || { touch gcc/s-selftest-c gcc/s-selftest-c++ gcc/s-selftest-lto; make -j"$J" MAKEINFO=true all-host; }
     make install-host MAKEINFO=true
     # --disable-shared also drops the linker's LTO plugin; without it, code that nothing uses stays in.
-    $HOST-gcc -shared -static -O2 -DHAVE_CONFIG_H -DBASE_VERSION='"15.1.0"' -I lto-plugin -I "$W/src/gcc/include" \
-        "$W/src/gcc/lto-plugin/lto-plugin.c" libiberty/libiberty.a -o "$OUT/libexec/gcc/riscv-tt-elf/15.1.0/liblto_plugin.dll"
+    $HOST-gcc -shared -static -O2 -DHAVE_CONFIG_H -DBASE_VERSION="\"$GCC\"" -I lto-plugin -I "$W/src/gcc/include" \
+        "$W/src/gcc/lto-plugin/lto-plugin.c" libiberty/libiberty.a -o "$OUT/libexec/gcc/riscv-tt-elf/$GCC/liblto_plugin.dll"
 }
 "${@:-check}"

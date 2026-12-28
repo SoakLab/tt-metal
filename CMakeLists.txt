@@ -378,7 +378,7 @@ if(TT_METAL_BUILD_TESTS OR TTNN_BUILD_TESTS)
 endif()
 
 # Generate unified host + device compile_commands.json and symlink to repo root for clangd
-if(CMAKE_EXPORT_COMPILE_COMMANDS)
+if(CMAKE_EXPORT_COMPILE_COMMANDS AND NOT TT_SKIP_HW_TOOLCHAIN)
     get_property(_clangd_sfpi_dir GLOBAL PROPERTY TT_SFPI_DIR)
     get_property(_clangd_sfpi_gcc_version GLOBAL PROPERTY TT_SFPI_GCC_VERSION)
     if(NOT _clangd_sfpi_dir OR NOT _clangd_sfpi_gcc_version)

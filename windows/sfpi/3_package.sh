@@ -2,7 +2,8 @@
 # Joins the official release (headers and libraries for the card) with the
 # Windows programs from 2_build.sh. Result: $W/dist/sfpi
 set -euo pipefail
-W=${W:-$HOME/sfpi-win}
+V=8.7.0
+W=${W:-$HOME/sfpi-win-$V}
 D=$W/dist/sfpi
 mkdir -p "$W/dist"
 [ ! -e "$D" ] || { echo "$D exists already"; exit 1; }

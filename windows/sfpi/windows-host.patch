@@ -1,11 +1,7 @@
-Lets the SFPI compiler (GCC with Tenstorrent's changes, release 7.88.0) run on Windows, where `long` has 32 bits.
-Part of GCC: licensed under the GNU General Public License, version 3 or later, like the files that it changes.
-
-diff --git a/gcc/config/riscv/tt/gimple-rvtt-cc.cc b/gcc/config/riscv/tt/gimple-rvtt-cc.cc
-index 9de73f910..2139d31bf 100644
---- a/gcc/config/riscv/tt/gimple-rvtt-cc.cc
-+++ b/gcc/config/riscv/tt/gimple-rvtt-cc.cc
-@@ -70,7 +70,7 @@ along with GCC; see the file COPYING3.  If not see
+diff --git a/gcc/gcc/config/riscv/tt/gimple-rvtt-cc.cc b/gcc/gcc/config/riscv/tt/gimple-rvtt-cc.cc
+--- a/gcc/gcc/config/riscv/tt/gimple-rvtt-cc.cc
++++ b/gcc/gcc/config/riscv/tt/gimple-rvtt-cc.cc
+@@ -70,7 +70,7 @@
  
  using namespace std;
  
@@ -14,11 +10,10 @@ index 9de73f910..2139d31bf 100644
  get_int_arg(gcall *stmt, unsigned int arg)
  {
    tree decl = gimple_call_arg(stmt, arg);
-diff --git a/gcc/config/riscv/tt/gimple-rvtt-live.cc b/gcc/config/riscv/tt/gimple-rvtt-live.cc
-index 6328610a6..f0f0e0ed4 100644
---- a/gcc/config/riscv/tt/gimple-rvtt-live.cc
-+++ b/gcc/config/riscv/tt/gimple-rvtt-live.cc
-@@ -109,7 +109,7 @@ struct liveness_data {
+diff --git a/gcc/gcc/config/riscv/tt/gimple-rvtt-live.cc b/gcc/gcc/config/riscv/tt/gimple-rvtt-live.cc
+--- a/gcc/gcc/config/riscv/tt/gimple-rvtt-live.cc
++++ b/gcc/gcc/config/riscv/tt/gimple-rvtt-live.cc
+@@ -109,7 +109,7 @@
  
  typedef unordered_map<gcall *, struct liveness_data> call_liveness;
  
@@ -27,11 +22,10 @@ index 6328610a6..f0f0e0ed4 100644
  get_int_arg(gcall *stmt, unsigned int arg)
  {
    tree decl = gimple_call_arg(stmt, arg);
-diff --git a/gcc/config/riscv/tt/rvtt.cc b/gcc/config/riscv/tt/rvtt.cc
-index 7cae4728c..673782c93 100644
---- a/gcc/config/riscv/tt/rvtt.cc
-+++ b/gcc/config/riscv/tt/rvtt.cc
-@@ -270,10 +270,11 @@ void rvtt_mov_error (const rtx_insn *insn)
+diff --git a/gcc/gcc/config/riscv/tt/rvtt.cc b/gcc/gcc/config/riscv/tt/rvtt.cc
+--- a/gcc/gcc/config/riscv/tt/rvtt.cc
++++ b/gcc/gcc/config/riscv/tt/rvtt.cc
+@@ -314,10 +314,11 @@
  	    : "cannot transfer sfpu register to/from memory");
  
    // Get the instruction into a diagnostic
@@ -47,7 +41,7 @@ index 7cae4728c..673782c93 100644
    // Clean up the buffer
    bool space = false;
    for (unsigned pos = 0; buffer[pos]; pos++)
-@@ -285,7 +286,6 @@ void rvtt_mov_error (const rtx_insn *insn)
+@@ -329,7 +330,6 @@
    if (space)
      buffer[--size] = 0;
    inform (input_location, "instruction is %qs", buffer + (buffer[0] == ' '));

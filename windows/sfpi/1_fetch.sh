@@ -2,9 +2,10 @@
 # Gets everything for building the SFPI compiler as a Windows program.
 # Nothing is installed: Ubuntu's packages are only unpacked under $W/tools.
 set -euo pipefail
-V=7.88.0
-SHA=6cfdc526e8985c77d4b872b0156ed8303e8d6b29a6477de886edb752df37437c
-W=${W:-$HOME/sfpi-win}
+V=8.7.0
+SHA=b140501c5a3b63bb1f34f0c3f0f563fafb1941e98a5207173c20e1de7b412222
+HERE=$(cd "$(dirname "$0")" && pwd)
+W=${W:-$HOME/sfpi-win-$V}
 mkdir -p "$W"/{debs,tools,src,official}
 cd "$W"
 
@@ -21,19 +22,12 @@ packages() {
     for d in *.deb; do dpkg-deb -x "$d" ../tools; done
     cd ..
 }
-source_of() { # name: check out exactly the commit that release $V names
-    local rev url
-    url=$(git -C src/sfpi config -f .gitmodules "submodule.$1.url")
-    case $url in ../*) url=https://github.com/tenstorrent/${url#../} ;; git@github.com:*) url=https://github.com/${url#*:} ;; esac
-    rev=$(git -C src/sfpi ls-tree HEAD "$1" | awk '{print $3}')
-    [ -d "src/$1/.git" ] || git init -q "src/$1"
-    git -C "src/$1" fetch -q --depth 1 "$url" "$rev"
-    git -C "src/$1" checkout -q FETCH_HEAD
-    echo "$1 $rev $url"
+sources() { # since 8.x binutils and gcc are folders of the sfpi repository itself
+    [ -d src ] && [ ! -e src/.git ] && rmdir src
+    [ -d src ] || git clone -q --depth 1 -b $V https://github.com/tenstorrent/sfpi.git src
+    git -C src apply --check "$HERE/windows-host.patch" 2>/dev/null && git -C src apply "$HERE/windows-host.patch"
+    git -C src diff --stat
+    ( cd src/gcc && ./contrib/download_prerequisites --no-verify 2>&1 | tail -2 && ls -d gmp mpfr mpc isl gettext 2>/dev/null )
 }
-release & packages &
-[ -d src/sfpi ] || git clone -q --depth 1 -b $V https://github.com/tenstorrent/sfpi.git src/sfpi
-source_of binutils & source_of gcc
-wait
-( cd src/gcc && ./contrib/download_prerequisites --no-verify 2>&1 | tail -2 && ls -d gmp mpfr mpc isl gettext 2>/dev/null )
+release & packages & sources & wait
 du -sh "$W"

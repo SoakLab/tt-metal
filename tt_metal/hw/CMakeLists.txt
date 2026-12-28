@@ -57,6 +57,16 @@ elseif(TT_SFPI_ROOT)
         message(FATAL_ERROR "TT_SFPI_ROOT is set but '${TT_SFPI_ROOT}/compiler/bin/riscv-tt-elf-g++' does not exist.")
     endif()
     message(STATUS "Using SFPI compiler from TT_SFPI_ROOT: ${GPP_CMD}")
+    execute_process(
+        COMMAND
+            ${GPP_CMD} -dumpfullversion
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        OUTPUT_VARIABLE _SFPI_GCC_VERSION
+        COMMAND_ERROR_IS_FATAL ANY
+    )
+    set_property(GLOBAL PROPERTY TT_SFPI_DIR "${TT_SFPI_ROOT}")
+    set_property(GLOBAL PROPERTY TT_SFPI_GPP "${GPP_CMD}")
+    set_property(GLOBAL PROPERTY TT_SFPI_GCC_VERSION "${_SFPI_GCC_VERSION}")
 else()
     # sfpi-info.sh generates a cmake script, which we include just below.
     execute_process(
