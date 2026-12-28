@@ -11,6 +11,8 @@
 #endif
 #include <windows.h>  // SetThreadDescription
 #undef IGNORE  // winbase.h macro; collides with umd TopologyDiscoveryOptions::Action::IGNORE
+#undef STRICT  // windef.h macro; collides with umd IoOrdering::STRICT
+#undef ERROR  // wingdi.h macro; collides with umd DmaTransferState::ERROR
 #else
 #include <pthread.h>
 #endif

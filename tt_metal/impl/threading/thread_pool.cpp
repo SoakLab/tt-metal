@@ -27,6 +27,9 @@
 #include <windows.h>
 // winbase.h's IGNORE macro would clobber TopologyDiscoveryOptions::Action::IGNORE in the umd headers below.
 #undef IGNORE
+#undef STRICT  // windef.h macro; collides with umd IoOrdering::STRICT
+#undef ERROR  // wingdi.h macro; collides with umd DmaTransferState::ERROR
+#pragma comment(lib, "Synchronization.lib")  // WaitOnAddress
 #else
 #include <linux/futex.h>
 #include <sched.h>
@@ -351,6 +354,16 @@ static_assert(sizeof(std::atomic<uint32_t>) == sizeof(uint32_t) && std::atomic<u
 
 // Used instead of std::atomic::wait/notify: libstdc++ tracks waiters in a 16-slot process-wide table, so
 // notify enters the kernel whenever any thread is parked on an address in the same slot.
+#ifdef _WIN32
+// Like a futex, WaitOnAddress returns at once if the word has another value, and may return for no reason.
+void futex_wait(std::atomic<uint32_t>& word, uint32_t expected) {
+    WaitOnAddress(&word, &expected, sizeof(expected), INFINITE);
+}
+
+void futex_wake_one(std::atomic<uint32_t>& word) { WakeByAddressSingle(&word); }
+
+void futex_wake_all(std::atomic<uint32_t>& word) { WakeByAddressAll(&word); }
+#else
 void futex_wait(std::atomic<uint32_t>& word, uint32_t expected) {
     syscall(SYS_futex, reinterpret_cast<uint32_t*>(&word), FUTEX_WAIT_PRIVATE, expected, nullptr, nullptr, 0);
 }
@@ -361,6 +374,15 @@ void futex_wake_one(std::atomic<uint32_t>& word) {
 
 void futex_wake_all(std::atomic<uint32_t>& word) {
     syscall(SYS_futex, reinterpret_cast<uint32_t*>(&word), FUTEX_WAKE_PRIVATE, INT_MAX, nullptr, nullptr, 0);
+}
+#endif
+
+void yield_thread() {
+#ifdef _WIN32
+    SwitchToThread();
+#else
+    sched_yield();
+#endif
 }
 
 // Spins like std::atomic::wait before it parks (after 100 polls), so that callers can park on their own futex.
@@ -376,7 +398,7 @@ bool spin_until(Ready ready) {
         if (ready()) {
             return true;
         }
-        i < PAUSES ? ttsl::pause() : static_cast<void>(sched_yield());
+        i < PAUSES ? ttsl::pause() : yield_thread();
     }
     return false;
 }

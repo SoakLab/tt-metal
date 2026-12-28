@@ -13,6 +13,8 @@
 #endif
 #include <windows.h>
 #undef IGNORE  // winbase.h macro; collides with umd TopologyDiscoveryOptions::Action::IGNORE
+#undef STRICT  // windef.h macro; collides with umd IoOrdering::STRICT
+#undef ERROR  // wingdi.h macro; collides with umd DmaTransferState::ERROR
 
 #include <numeric>  // std::accumulate; nlohmann-json uses it without including <numeric>
 #include <thread>

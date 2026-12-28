@@ -312,11 +312,14 @@ protected:
 
 private:
     // The experimental tagged sub-context reaches the two hooks below through these. A context that doesn't override
-    // them makes no tagged sub-context of several ranks.
+    // them makes no tagged sub-context of several ranks. MSVC looks an unqualified DistributedContext up in the namespace
+    // of the friend, where it is the namespace itself.
     friend ContextPtr tt::tt_metal::experimental::DistributedContext::create_sub_context(
-        const DistributedContext& context, ttsl::Span<int> ranks, std::string_view string_tag);
+        const tt::tt_metal::distributed::multihost::DistributedContext& context,
+        ttsl::Span<int> ranks,
+        std::string_view string_tag);
     friend bool tt::tt_metal::experimental::DistributedContext::supports_tagged_sub_context(
-        const DistributedContext& context);
+        const tt::tt_metal::distributed::multihost::DistributedContext& context);
     // A context of `ranks` (several, already checked, as is the tag) that the members agree on under `string_tag`.
     [[nodiscard]] virtual ContextPtr create_tagged_sub_context(
         ttsl::Span<int> ranks, std::string_view string_tag) const;

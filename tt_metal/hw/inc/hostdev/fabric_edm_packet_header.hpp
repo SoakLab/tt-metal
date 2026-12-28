@@ -1040,7 +1040,7 @@ struct get_max_num_hops<PacketHeader> {
 
 // Primary template for 1D routing fields with route buffer (ExtensionWords >= 1)
 template <uint32_t ExtensionWords = 1>
-struct LowLatencyRoutingFieldsT {
+struct TT_ALIGNED(4) LowLatencyRoutingFieldsT {
     // Type alias to reference centralized constants
     using LowLatencyFields = RoutingFieldsConstants::LowLatency;
 
@@ -1059,7 +1059,7 @@ struct LowLatencyRoutingFieldsT {
 
 // Partial specialization for 16-hop mode
 template <>
-struct LowLatencyRoutingFieldsT<0> {
+struct TT_ALIGNED(4) LowLatencyRoutingFieldsT<0> {
     // Type alias to reference centralized constants
     using LowLatencyFields = RoutingFieldsConstants::LowLatency;
 
@@ -1153,7 +1153,7 @@ private:
     // Stores a route (Unicast1DRoute or Multicast1DRoute) into `fields`, this header's routing fields, volatile or not:
     // route word 0 to value and words 1 .. ExtensionWords (at most 3) to route_buffer, each with one whole-word store.
     template <typename RoutingFields, typename Route>
-    __attribute__((always_inline)) static void store_route(RoutingFields& fields, const Route& route) {
+    TT_HOSTDEV_ALWAYS_INLINE static void store_route(RoutingFields& fields, const Route& route) {
         fields.value = route.word(0);
         if constexpr (ExtensionWords > 0) {
             fields.route_buffer[0] = route.word(1);

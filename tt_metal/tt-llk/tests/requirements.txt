@@ -4,7 +4,7 @@
 # tt packages from test.pypi.org
 tt-exalens==0.4.3; platform_system != "Windows"
 # Windows: from github.com/SoakLab
-tt-exalens==0.4.4; platform_system == "Windows"
+tt-exalens==0.4.6; platform_system == "Windows"
 
 coverage==7.10.5
 exceptiongroup==1.3.0

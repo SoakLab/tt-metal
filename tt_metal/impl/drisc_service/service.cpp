@@ -26,8 +26,11 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#define NOSERVICE  // leaves out winsvc.h, whose SERVICE_RUNNING and SERVICE_STOPPED are macros
 #include <windows.h>
 #undef IGNORE  // winbase.h macro; collides with umd TopologyDiscoveryOptions::Action::IGNORE
+#undef STRICT  // windef.h macro; collides with umd IoOrdering::STRICT
+#undef ERROR  // wingdi.h macro; collides with umd DmaTransferState::ERROR
 #else
 #include <sys/mman.h>
 #endif

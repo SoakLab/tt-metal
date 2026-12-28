@@ -40,18 +40,18 @@ The parts are made for each other in exact versions. This port keeps upstream's 
 |---|---|---|
 | Card firmware | 19.18 is the tested one. 19.5 and later leave 120 of the 140 cores of a p150a in use | |
 | Driver | [tt-wind](https://github.com/SoakLab/tt-wind) 100.4.8.0, in place of Linux's tt-kmd | |
-| tt-umd inside tt-metal | 0.9.13, the version of upstream's tt-metal, with the Windows port | `tt_metal/third_party/umd` |
-| Compiler for the card (sfpi) | 7.88.0 | `tt_metal/sfpi-version` |
+| tt-umd inside tt-metal | 0.9.20, the version of upstream's tt-metal, with the Windows port | `tt_metal/third_party/umd` |
+| Compiler for the card (sfpi) | 8.7.0 | `tt_metal/sfpi-version` |
 | Python | 3.13, 64 bit | |
 
 The Python tools around it are a second set, apart from the tt-umd that is built into tt-metal:
 
 | Set | tt-umd | tt-exalens | tt-smi |
 |---|---|---|---|
-| Upstream, for the tests of TT-LLK on Linux | 0.9.12 | 0.4.1 | 6.7.0 |
-| This port | [0.9.17+windows1](https://github.com/SoakLab/tt-umd/tree/p100-p150) | [0.4.4+windows1](https://github.com/SoakLab/tt-exalens) | from the setup program of tt-wind, needs neither of the two |
+| Upstream, for the tests of TT-LLK on Linux | 0.9.17 | 0.4.3 | 6.8.2 |
+| This port | [0.9.20+windows1](https://github.com/SoakLab/tt-umd/tree/p100-p150) | [0.4.6+windows1](https://github.com/SoakLab/tt-exalens) | from the setup program of tt-wind, needs neither of the two |
 
-tt-exalens 0.4.4 asks for exactly tt-umd 0.9.17, as 0.4.1 asks for 0.9.12. Other pairs do not fit.
+tt-exalens 0.4.6 asks for exactly tt-umd 0.9.20, as 0.4.3 asks for 0.9.17. Other pairs do not fit.
 
 ## Build
 
@@ -73,16 +73,15 @@ git submodule update --init --depth 1 tt_metal/third_party/umd tt_metal/third_pa
 ```
 
 **2. Build the compiler for the card.** Tenstorrent has it for Linux only. The scripts in [`sfpi/`](sfpi) get Tenstorrent's
-sources of release 7.88.0, apply [a small patch](sfpi/windows-host.patch) and build a compiler that runs on Windows. They
-install nothing: all goes into `~/sfpi-win`. In WSL, in the folder `windows/sfpi`:
+sources of release 8.7.0 with [a small patch](sfpi/windows-host.patch) and build a compiler that runs on Windows. They
+install nothing: all goes into `~/sfpi-win-8.7.0`. In WSL, in the folder `windows/sfpi`:
 
 ```bash
 bash 1_fetch.sh
-git -C ~/sfpi-win/src/gcc apply "$PWD/windows-host.patch"
 bash 2_build.sh binutils
 bash 2_build.sh compiler
 bash 3_package.sh
-mkdir -p ../../runtime && cp -r ~/sfpi-win/dist/sfpi ../../runtime/sfpi
+mkdir -p ../../runtime && cp -r ~/sfpi-win-8.7.0/dist/sfpi ../../runtime/sfpi
 ```
 
 **3. Build TT-NN.** In a normal command prompt, in the folder of tt-metal. The first line also gets the sources of the
@@ -121,7 +120,7 @@ Put both files into one folder, for example `C:\tt\wheels`:
 ```bat
 py -3.13 -m venv C:\tt\venv
 C:\tt\venv\Scripts\activate
-pip install --find-links C:\tt\wheels ttnn==0.81.0.dev20261017+windows2
+pip install --find-links C:\tt\wheels ttnn==0.86.0.dev20261228+windows1
 
 set PYTHONUTF8=1
 set TT_METAL_CACHE=C:\tt\cache
@@ -176,7 +175,7 @@ own, because they talk to the card without tt-metal.
 ```bat
 py -3.13 -m venv C:\tt\venv-llk
 C:\tt\venv-llk\Scripts\activate
-pip install --find-links C:\tt\wheels "tt-umd==0.9.17+windows1" "tt-exalens==0.4.4+windows1"
+pip install --find-links C:\tt\wheels "tt-umd==0.9.20+windows1" "tt-exalens==0.4.6+windows1"
 pip install --extra-index-url https://download.pytorch.org/whl/cpu torch numpy pandas pyarrow pytest==9.0.3 pytest-xdist==3.8.0 pytest-timeout==2.4.0 filelock loguru pydantic ml_dtypes
 
 set CHIP_ARCH=blackhole
@@ -211,7 +210,7 @@ It trains models on the card: the forward pass, the gradients and the optimizers
 is called `ttml`. Install it into the environment of TT-NN, from the same folder of wheels:
 
 ```bat
-pip install --find-links C:\tt\wheels ttml==0.81.0.dev20261017+windows2
+pip install --find-links C:\tt\wheels ttml==0.86.0.dev20261228+windows1
 python ttml_hello.py
 ```
 

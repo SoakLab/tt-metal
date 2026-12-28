@@ -7,11 +7,14 @@
 #include <algorithm>
 #include <chrono>
 #include <exception>
+#include <memory>
+#include <string>
 
+#include <fmt/format.h>
+#include <tt-kmd-lib/tt_kmd_lib.h>
 #include <tt-kmd-lib/tt_kmd_lib_windows.h>
 #include <tt-logger/tt-logger.hpp>
-#include <umd/device/pcie/pci_device.hpp>
-#include <umd/device/tt_device/tt_device.hpp>
+#include <tt-umd/tt_device/tt_device.hpp>
 
 #include "impl/memory_tracking/memory_stats_shm.hpp"
 
@@ -52,7 +55,7 @@ uint32_t UseReporter::busy_per_mille(Queue& queue) {
         dispatch_telemetry_types::smc_dispatch_core_y(xy),
         tt::CoreType::TENSIX,
         tt::CoordSystem::TRANSLATED);
-    device_.read_from_device(&t, core, addr, sizeof(t));
+    device_.read_data(&t, core, addr, sizeof(t));
     if (t.signature != dispatch_telemetry_types::DISPATCH_CORE_TELEMETRY_SIGNATURE ||
         t.version != dispatch_telemetry_types::DISPATCH_TELEMETRY_VERSION) {
         return 0;
@@ -77,11 +80,16 @@ uint32_t UseReporter::busy_per_mille(Queue& queue) {
 
 void UseReporter::run() {
     try {
-        auto* pci = device_.get_pci_device();
-        auto* handle = pci == nullptr ? nullptr : pci->get_tt_device_handle();
-        if (handle == nullptr) {
+        if (device_.get_communication_device_type() != tt::umd::IODeviceType::PCIe) {
             return;
         }
+        // The driver keeps the use per open handle and forgets it when the handle closes, so this one is its own.
+        tt_device_t* opened = nullptr;
+        const std::string path = fmt::format("/dev/tenstorrent/{}", device_.get_communication_device_id());
+        if (tt_device_open(path.c_str(), &opened, 0) != 0) {
+            return;
+        }
+        const std::unique_ptr<tt_device_t, int (*)(tt_device_t*)> handle(opened, &tt_device_close);
 
         std::unique_lock lock(mutex_);
         while (!stop_) {
@@ -95,13 +103,13 @@ void UseReporter::run() {
                 const auto stats = memory_->get_device_stats();
                 bytes = stats.dram_allocated + stats.trace_allocated;
             }
-            if (tt_windows_report_use(handle, bytes, busy) != 0) {
+            if (tt_windows_report_use(handle.get(), bytes, busy) != 0) {
                 return;  // a driver before 100.4.7.0
             }
             lock.lock();
             wake_.wait_for(lock, std::chrono::milliseconds(500), [this] { return stop_; });
         }
-        tt_windows_report_use(handle, 0, 0);
+        tt_windows_report_use(handle.get(), 0, 0);
     } catch (const std::exception& e) {
         // Only a display depends on this: never take the program down with it.
         log_debug(tt::LogMetal, "The use of the device is no longer reported: {}", e.what());

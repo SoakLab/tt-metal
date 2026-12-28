@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "hostdevcommon/tt_compiler.h"
 #include "internal/tt-1xx/blackhole/dev_mem_map.h"
 #include "internal/tt-1xx/blackhole/noc/noc_parameters.h"
 
@@ -65,7 +66,7 @@ inline constexpr uint32_t NOC_COORD_BITS = 6;
 inline constexpr uint32_t CMD_KIND_SHIFT = 2 * NOC_COORD_BITS;
 constexpr uint32_t noc_xy(uint32_t x, uint32_t y) { return (y << NOC_COORD_BITS) | x; }
 inline constexpr uint32_t LOCAL_SIZE_ALIGN = 16;
-static_assert(__builtin_popcount(LOCAL_SIZE_ALIGN) == 1, "the kernel checks this with a mask");
+static_assert(tt::compiler::popcount32(LOCAL_SIZE_ALIGN) == 1, "the kernel checks this with a mask");
 
 constexpr CommandKind command_kind(const KernelCommand& command) {
     return static_cast<CommandKind>(command.dst_noc_xy_addr >> CMD_KIND_SHIFT);
@@ -96,7 +97,7 @@ inline constexpr uint32_t MAX_CLIENTS = 8;
 
 // Per-client command queue entries in L1.
 inline constexpr uint32_t CLIENT_QUEUE_CAPACITY = 8;
-static_assert(__builtin_popcount(CLIENT_QUEUE_CAPACITY) == 1, "CLIENT_QUEUE_CAPACITY must be a power of two");
+static_assert(tt::compiler::popcount32(CLIENT_QUEUE_CAPACITY) == 1, "CLIENT_QUEUE_CAPACITY must be a power of two");
 
 // Most commands one batch carries.
 inline constexpr uint32_t BATCH_MAX_COMMANDS = 64;
@@ -248,7 +249,7 @@ inline constexpr uint32_t ATTACH_TIMEOUT_MS = 2000;       // host waits this lon
 inline constexpr uint32_t DETACH_TIMEOUT_MS = 2000;       // host waits this long for ack = FREED|gen
 inline constexpr uint32_t BOOT_TIMEOUT_MS = 10000;        // host waits this long for a launched kernel's ack
 inline constexpr uint32_t PULL_TRIDS = 7;                 // NIU transaction IDs the kernel pulls batch lists with
-static_assert(__builtin_popcount(SLOT_SCAN_TICK_INTERVAL) == 1, "the kernel checks this with a mask");
+static_assert(tt::compiler::popcount32(SLOT_SCAN_TICK_INTERVAL) == 1, "the kernel checks this with a mask");
 static_assert(ALIVE_PROBE_MS < ATTACH_TIMEOUT_MS);
 
 }  // namespace tt::tt_metal::internal::drisc_service::abi

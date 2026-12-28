@@ -146,6 +146,10 @@ struct Elf64_Rela {
 #define EI_DATA 5
 #define EI_VERSION 6
 
+#define ELFMAG0 0x7f
+#define ELFMAG1 'E'
+#define ELFMAG2 'L'
+#define ELFMAG3 'F'
 #define ELFCLASS32 1
 #define ELFCLASS64 2
 #define ELFDATA2LSB 1
@@ -154,6 +158,8 @@ struct Elf64_Rela {
 // e_type / e_machine.
 #define ET_REL 1
 #define ET_EXEC 2
+#define ET_DYN 3
+#define EM_NONE 0
 #define EM_RISCV 243
 
 // Program header types.

@@ -39,18 +39,18 @@
 |---|---|---|
 | 카드 펌웨어 | 19.18에서 시험했습니다. 19.5부터는 p150a의 코어 140개 중 120개를 씁니다 | |
 | 드라이버 | [tt-wind](https://github.com/SoakLab/tt-wind) 100.4.8.0. 리눅스의 tt-kmd 자리를 맡습니다 | |
-| tt-metal 안에 든 tt-umd | 0.9.13. 원본 tt-metal이 정한 버전을 윈도우로 옮긴 것입니다 | `tt_metal/third_party/umd` |
-| 카드용 컴파일러(sfpi) | 7.88.0 | `tt_metal/sfpi-version` |
+| tt-metal 안에 든 tt-umd | 0.9.20. 원본 tt-metal이 정한 버전을 윈도우로 옮긴 것입니다 | `tt_metal/third_party/umd` |
+| 카드용 컴파일러(sfpi) | 8.7.0 | `tt_metal/sfpi-version` |
 | 파이썬 | 3.13, 64비트 | |
 
 그 둘레의 파이썬 도구는 tt-metal 안에 든 tt-umd와 별개인 또 하나의 묶음입니다.
 
 | 묶음 | tt-umd | tt-exalens | tt-smi |
 |---|---|---|---|
-| 원본(리눅스에서 TT-LLK 시험) | 0.9.12 | 0.4.1 | 6.7.0 |
-| 이 포트 | [0.9.17+windows1](https://github.com/SoakLab/tt-umd/tree/p100-p150) | [0.4.4+windows1](https://github.com/SoakLab/tt-exalens) | tt-wind 설치 프로그램에 들어 있고, 앞의 둘이 필요 없습니다 |
+| 원본(리눅스에서 TT-LLK 시험) | 0.9.17 | 0.4.3 | 6.8.2 |
+| 이 포트 | [0.9.20+windows1](https://github.com/SoakLab/tt-umd/tree/p100-p150) | [0.4.6+windows1](https://github.com/SoakLab/tt-exalens) | tt-wind 설치 프로그램에 들어 있고, 앞의 둘이 필요 없습니다 |
 
-tt-exalens 0.4.4는 정확히 tt-umd 0.9.17을 요구합니다(0.4.1이 0.9.12를 요구하는 것과 같습니다). 다르게 섞으면 맞지 않습니다.
+tt-exalens 0.4.6은 정확히 tt-umd 0.9.20을 요구합니다(0.4.3이 0.9.17을 요구하는 것과 같습니다). 다르게 섞으면 맞지 않습니다.
 
 ## 빌드
 
@@ -72,15 +72,14 @@ git submodule update --init --depth 1 tt_metal/third_party/umd tt_metal/third_pa
 
 **2. 카드용 컴파일러 만들기.** Tenstorrent는 리눅스용만 내놓습니다. [`sfpi/`](sfpi)의 스크립트가 Tenstorrent의 7.88.0 소스를
 받고, [작은 패치](sfpi/windows-host.patch)를 넣고, 윈도우에서 도는 컴파일러를 만듭니다. PC에 아무것도 설치하지 않고 모두
-`~/sfpi-win`에 둡니다. WSL에서 `windows/sfpi` 폴더로 가서 실행합니다.
+`~/sfpi-win-8.7.0`에 둡니다. WSL에서 `windows/sfpi` 폴더로 가서 실행합니다.
 
 ```bash
 bash 1_fetch.sh
-git -C ~/sfpi-win/src/gcc apply "$PWD/windows-host.patch"
 bash 2_build.sh binutils
 bash 2_build.sh compiler
 bash 3_package.sh
-mkdir -p ../../runtime && cp -r ~/sfpi-win/dist/sfpi ../../runtime/sfpi
+mkdir -p ../../runtime && cp -r ~/sfpi-win-8.7.0/dist/sfpi ../../runtime/sfpi
 ```
 
 **3. TT-NN 만들기.** 보통 명령 창에서 tt-metal 폴더로 가서 실행합니다. 첫 줄은 라이브러리들의 소스도 받습니다(Boost 91MB 포함).
@@ -117,7 +116,7 @@ windows\build_metal.cmd 8 metal_example_add_2_integers_in_compute
 ```bat
 py -3.13 -m venv C:\tt\venv
 C:\tt\venv\Scripts\activate
-pip install --find-links C:\tt\wheels ttnn==0.81.0.dev20261017+windows2
+pip install --find-links C:\tt\wheels ttnn==0.86.0.dev20261228+windows1
 
 set PYTHONUTF8=1
 set TT_METAL_CACHE=C:\tt\cache
@@ -172,7 +171,7 @@ python C:\tt\tt-metal\windows\ttnn_hello.py
 ```bat
 py -3.13 -m venv C:\tt\venv-llk
 C:\tt\venv-llk\Scripts\activate
-pip install --find-links C:\tt\wheels "tt-umd==0.9.17+windows1" "tt-exalens==0.4.4+windows1"
+pip install --find-links C:\tt\wheels "tt-umd==0.9.20+windows1" "tt-exalens==0.4.6+windows1"
 pip install --extra-index-url https://download.pytorch.org/whl/cpu torch numpy pandas pyarrow pytest==9.0.3 pytest-xdist==3.8.0 pytest-timeout==2.4.0 filelock loguru pydantic ml_dtypes
 
 set CHIP_ARCH=blackhole
@@ -206,7 +205,7 @@ tt-exalens는 이 잠금을 보지 않습니다. 잠금 없이 시험을 돌리�
 계산(AdamW, SGD)이 모두 카드에서 돕니다. 파이썬 꾸러미 이름은 `ttml`입니다. TT-NN을 깐 환경에 같은 폴더에서 설치합니다.
 
 ```bat
-pip install --find-links C:\tt\wheels ttml==0.81.0.dev20261017+windows2
+pip install --find-links C:\tt\wheels ttml==0.86.0.dev20261228+windows1
 python ttml_hello.py
 ```
 

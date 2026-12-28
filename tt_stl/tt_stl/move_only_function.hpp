@@ -298,7 +298,7 @@ private:
             take(std::move(other));
         } else if (tag_ & kHeapPointer) {
             alignas(void*) std::byte old_target[sizeof(void*)];
-            __builtin_memcpy(old_target, buffer_, sizeof(void*));
+            TT_STL_UNCHECKED_MEMCPY(old_target, buffer_, sizeof(void*));
             const VTable* old_table = table();
             take(std::move(other));
             old_table->destroy(old_target);

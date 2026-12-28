@@ -16,6 +16,8 @@
 #endif
 #include <windows.h>
 #undef IGNORE  // winbase.h macro; collides with umd TopologyDiscoveryOptions::Action::IGNORE
+#undef STRICT  // windef.h macro; collides with umd IoOrdering::STRICT
+#undef ERROR  // wingdi.h macro; collides with umd DmaTransferState::ERROR
 // windows.h macro-renames LoadImage to LoadImageA/W; this file has its own LoadImage virtual.
 #undef LoadImage
 
