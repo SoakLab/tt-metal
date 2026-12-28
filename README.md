@@ -7,6 +7,7 @@
 > - [TT-NN on Windows](windows/README.md#tt-nn) · [TT-LLK on Windows](windows/README.md#tt-llk)
 > - **[What this fork changed](windows/changes.md)** since the fork, and how it works: TT-NN, TT-Train and TT-LLK on Windows,
 >   firmware 19.18, faster matrix products and attention, products in FP32 and FP64 · [한국어](windows/changes.ko.md)
+> - Not sure which of the Windows ports you need? [Which parts you need](https://github.com/SoakLab/tt-wind/blob/p100-p150/docs/which.md) · [무엇이 필요한가요](https://github.com/SoakLab/tt-wind/blob/p100-p150/docs/which.ko.md)
 > - Questions and problems with the Windows port: [open an issue here](https://github.com/SoakLab/tt-metal/issues), not at Tenstorrent.
 >
 > Below is upstream's text for Linux, unchanged.

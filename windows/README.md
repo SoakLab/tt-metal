@@ -32,6 +32,8 @@ precision, each explained in detail.
 
 ## Versions that belong together
 
+[Which parts you need](https://github.com/SoakLab/tt-wind/blob/p100-p150/docs/which.md) shows how all the Windows ports fit together.
+
 The parts are made for each other in exact versions. This port keeps upstream's pairs.
 
 | Part | Version | Where it is named |
