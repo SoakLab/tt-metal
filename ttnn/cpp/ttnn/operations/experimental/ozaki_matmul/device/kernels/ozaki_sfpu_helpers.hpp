@@ -272,6 +272,8 @@ inline void binop_macro_d_fast() {
 template <int DUMMY = 0>
 inline void colmax_abs_bcast_dst0() {
     set_binop_addr_mods();
+    // SFPSWAP must put the maximum in its first register. ttnn.min, topk and sort leave the opposite direction behind.
+    ckernel::sfpu::_init_sfpu_config_reg();
     constexpr std::uint32_t kUpperFaceRowBase[4] = {0, 2, 16, 18};
     constexpr std::uint32_t kLowerFaceRowBase[4] = {32, 34, 48, 50};
 
