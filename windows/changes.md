@@ -8,7 +8,7 @@ This is the **Windows port** of tt-metal. [The guide](README.md) says how to use
 |---|---|---|
 | 1 | [Tenstorrent](https://github.com/tenstorrent/tt-metal), 17 October 2026 (0.81.0.dev20261017) | TT-Metalium, TT-NN, TT-LLK, TT-Train, for Linux |
 | 2 | [InputNamePlz](https://github.com/InputNamePlz/tt-metal), 74 commits up to 18 October 2026 (`7c8c884d78`) | most of the port of TT-Metalium to Windows |
-| 3 | **This fork**, since 26 December 2026 | what this page describes: 31 commits up to `cfa773a0a5`, 136 files |
+| 3 | **This fork**, since 26 December 2026 | what this page describes: 34 commits up to `5ca73044ad`, 144 files |
 
 To see the difference yourself: `git diff 7c8c884d78 p150-windows`.
 
@@ -22,6 +22,7 @@ To see the difference yourself: `git diff 7c8c884d78 p150-windows`.
 | **Firmware 19.18** | [The right ports of the memory chips](#2-memory-ports-of-newer-firmware) | yes |
 | **TT-NN** | [Faster choices for matrix products](#3-matrix-products-in-steps) on grids that do not divide the matrix, and when each core has one column of tiles of the result | yes |
 | **TT-NN** | [`ttnn.precise`](#4-products-in-fp32-and-fp64): products in FP32 and FP64 about as exact as those of a processor, and more exact ones in FP16 | yes, but tt-winblas is for Windows |
+| **TT-NN** | [Right results for convolutions with much padding or dilation; rows of 32-bit numbers picked by index](#12-two-corrections-in-tt-nn) | yes |
 | **TT-NN** | [A program descriptor can be used again](#5-using-a-program-again) for other tensors | yes |
 | **TT-Train** | [Attention reads keys and values once for several rows](#6-attention-that-shares-its-reads) | yes |
 | **TT-Train** | [Attention stays precise over long sequences](#7-attention-that-stays-precise) | yes |
@@ -154,6 +155,12 @@ Also *built*: the gradient of the bias of linear layers is summed with TT-NN's r
 
 *Built.* The tests noted the programs of the cores as loaded before they loaded them. When one was missing, the next test started the cores with what was there; they waited for each other for ever, and no program could use the card until it was reset. Now all files are looked for before the device is touched, and noted after they are loaded. The tests also run on Windows: 2,334 of them were tried ([results](README.md#what-has-been-tested)).
 
+## 12 Two corrections in TT-NN
+
+**Convolutions cut into slices.** *Built.* A convolution that does not fit into the memory of the cores is computed in slices of the output. With much padding or dilation, a slice can need the whole input. TT-NN took such a slice for the only one and left out a step that the others need, the rounding of its width up to whole tiles. If the width was not a multiple of 32, most of the output was wrong, without an error. The convolution with dilation 36 in DeepLabV3 is an example. Now a slice is the only one if it covers the whole output. The same holds for transposed convolutions. Upstream has the fault too; [a correction](https://github.com/tenstorrent/tt-metal/pull/70602) with the same idea is open there.
+
+**Rows picked by index.** *Built.* `ttnn.embedding` took tables in BFLOAT16 only, so numbers of 32 bits had to be shortened to 16 first. Tables in FLOAT32, INT32 and UINT32 now work. Their rows are copied as they are and put into tiles afterwards. For BFLOAT16 nothing has changed.
+
 ## All commits
 
 `git log --oneline 7c8c884d78..p150-windows` shows them too.
@@ -191,5 +198,8 @@ Also *built*: the gradient of the bias of linear layers is summed with TT-NN's r
 | `e98b7ab599` | `set_common_runtime_args` |
 | `329c5bf2af` | `ttnn.precise` |
 | `cfa773a0a5` | the guide says what is not published yet |
+| `7d85a4d45c` | this page |
+| `9677b56f20` | the guide names the published packages |
+| `5ca73044ad` | convolutions in slices; `ttnn.embedding` with 32 bits |
 
 The kernels of attention and of the loss, the matrix product and TT-LLK are Tenstorrent's; this fork changed the parts named here. Keeping the running sums of attention instead of all scores is the idea of FlashAttention (T. Dao and others, 2022), which TT-Train already used.
