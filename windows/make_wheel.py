@@ -10,12 +10,12 @@ ttnn-sfpi       the compiler in runtime/sfpi. It goes into the folder of ttnn, a
 ttml            TT-Train: its Python part and the sources that are compiled for the card. The part in C++ is inside the module of
                 ttnn, if that was built with it, so it asks for exactly this ttnn
 
-The version is the one of upstream that this branch comes from, with "+windows1" behind it.
+The version is the one of upstream that this branch comes from, with "+windows" and the number of the release of this port behind it.
 """
 import ast, base64, glob, hashlib, os, pathlib, re, sys, tomllib, zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-VERSION = "0.81.0.dev20261017+windows1"
+VERSION = "0.81.0.dev20261017+windows2"
 SFPI = re.search(r"^sfpi_version='([\d.]+)'", (ROOT / "tt_metal/sfpi-version").read_text(), re.M).group(1) + "+windows1"
 PYTHON = f"cp{sys.version_info[0]}{sys.version_info[1]}"
 SOURCE = "https://github.com/luxlith/tt-metal/tree/p150-windows"

@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import pytest
+import torch
 from tests.ttnn.nightly.unit_tests.operations.conv.test_conv2d import run_conv, torch_tensor_map, HS, WS, BS
 import ttnn
 
@@ -256,3 +257,46 @@ def test_conv_dram(
         fast_compare=True,
         use_dram_slicing=True,
     )
+
+
+# With so much padding, each slice of the output needs the whole input. Such a slice was taken for the only one, and most
+# of the output was wrong without an error.
+@pytest.mark.parametrize("device_params", [{"l1_small_size": 32768}], indirect=True)
+@pytest.mark.parametrize(
+    "height, width, in_channels, out_channels, kernel, padding, dilation, slices",
+    [
+        (4, 16, 32, 32, 5, 2, 1, 2),
+        (12, 16, 32, 32, 9, 4, 1, 3),
+        (8, 16, 32, 32, 3, 6, 6, 2),
+        (14, 14, 320, 256, 3, 36, 36, None),
+    ],
+)
+def test_conv_dram_slices_that_need_the_whole_input(
+    device, height, width, in_channels, out_channels, kernel, padding, dilation, slices
+):
+    torch.manual_seed(0)
+    x, weight = torch.randn(1, in_channels, height, width), torch.randn(out_channels, in_channels, kernel, kernel)
+    want = torch.nn.functional.conv2d(x, weight, padding=padding, dilation=dilation)
+    slicing = {"slice_type": ttnn.Conv2dDRAMSliceHeight, "num_slices": slices}
+    result = ttnn.conv2d(
+        input_tensor=ttnn.from_torch(x.permute(0, 2, 3, 1), dtype=ttnn.float32, device=device),
+        weight_tensor=ttnn.from_torch(weight, dtype=ttnn.float32),
+        in_channels=in_channels,
+        out_channels=out_channels,
+        device=device,
+        kernel_size=(kernel, kernel),
+        stride=(1, 1),
+        padding=(padding, padding),
+        dilation=(dilation, dilation),
+        batch_size=1,
+        input_height=height,
+        input_width=width,
+        groups=1,
+        dtype=ttnn.float32,
+        slice_config=ttnn.Conv2dSliceConfig(**slicing) if slices else None,
+        compute_config=ttnn.init_device_compute_kernel_config(
+            device.arch(), math_fidelity=ttnn.MathFidelity.HiFi4, fp32_dest_acc_en=True, packer_l1_acc=True
+        ),
+    )
+    got = ttnn.to_torch(result).reshape(1, *want.shape[2:], out_channels).permute(0, 3, 1, 2)
+    assert (got - want).abs().max() < 0.03 * want.abs().max()

@@ -115,7 +115,7 @@ windows\build_metal.cmd 8 metal_example_add_2_integers_in_compute
 ```bat
 py -3.13 -m venv C:\tt\venv
 C:\tt\venv\Scripts\activate
-pip install --find-links C:\tt\wheels ttnn==0.81.0.dev20261017+windows1
+pip install --find-links C:\tt\wheels ttnn==0.81.0.dev20261017+windows2
 
 set PYTHONUTF8=1
 set TT_METAL_CACHE=C:\tt\cache
@@ -204,7 +204,7 @@ tt-exalens는 이 잠금을 보지 않습니다. 잠금 없이 시험을 돌리�
 계산(AdamW, SGD)이 모두 카드에서 돕니다. 파이썬 꾸러미 이름은 `ttml`입니다. TT-NN을 깐 환경에 같은 폴더에서 설치합니다.
 
 ```bat
-pip install --find-links C:\tt\wheels ttml==0.81.0.dev20261017+windows1
+pip install --find-links C:\tt\wheels ttml==0.81.0.dev20261017+windows2
 python ttml_hello.py
 ```
 

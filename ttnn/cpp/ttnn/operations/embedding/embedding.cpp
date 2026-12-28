@@ -43,8 +43,10 @@ ttnn::Tensor embedding(
     }
 
     // If layout is row major, OR if the input tensor is not a multiple of TILE_HEIGHT, then we cannot use tilized
+    // The fused program tilizes BFLOAT16 only. Rows of 32-bit numbers are copied as they are and tilized afterwards.
     bool fused_tilized = false;
-    if (embedding_input_tensor.padded_shape()[-1] % tt::constants::TILE_HEIGHT == 0 &&
+    if (weight.dtype() == DataType::BFLOAT16 &&
+        embedding_input_tensor.padded_shape()[-1] % tt::constants::TILE_HEIGHT == 0 &&
         weight.padded_shape()[-1] % tt::constants::TILE_WIDTH == 0) {
         if (layout.has_value()) {
             if (layout.value() == ttnn::TILE_LAYOUT) {

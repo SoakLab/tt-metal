@@ -119,7 +119,7 @@ Put both files into one folder, for example `C:\tt\wheels`:
 ```bat
 py -3.13 -m venv C:\tt\venv
 C:\tt\venv\Scripts\activate
-pip install --find-links C:\tt\wheels ttnn==0.81.0.dev20261017+windows1
+pip install --find-links C:\tt\wheels ttnn==0.81.0.dev20261017+windows2
 
 set PYTHONUTF8=1
 set TT_METAL_CACHE=C:\tt\cache
@@ -209,7 +209,7 @@ It trains models on the card: the forward pass, the gradients and the optimizers
 is called `ttml`. Install it into the environment of TT-NN, from the same folder of wheels:
 
 ```bat
-pip install --find-links C:\tt\wheels ttml==0.81.0.dev20261017+windows1
+pip install --find-links C:\tt\wheels ttml==0.81.0.dev20261017+windows2
 python ttml_hello.py
 ```
 

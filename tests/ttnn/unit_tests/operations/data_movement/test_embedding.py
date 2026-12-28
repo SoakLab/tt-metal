@@ -41,6 +41,27 @@ def test_base_case(device):
     assert_equal(expected_embeddings, embeddings)
 
 
+@pytest.mark.parametrize("dtype", [ttnn.float32, ttnn.int32, ttnn.uint32])
+@pytest.mark.parametrize("weight_layout", [ttnn.ROW_MAJOR_LAYOUT, ttnn.TILE_LAYOUT])
+@pytest.mark.parametrize("input_layout", [ttnn.ROW_MAJOR_LAYOUT, ttnn.TILE_LAYOUT])
+@pytest.mark.parametrize("rows, width, batch_size, sentence_size", [(40, 64, 1, 32), (40, 64, 2, 7), (100, 33, 2, 64)])
+def test_embedding_keeps_32_bits(device, dtype, weight_layout, input_layout, rows, width, batch_size, sentence_size):
+    torch.manual_seed(1234)
+    if dtype == ttnn.float32:
+        weights = torch.randn(rows, width)
+    else:
+        least = 0 if dtype == ttnn.uint32 else -(2**31)
+        weights = torch.randint(least, 2**31 - 1, (rows, width), dtype=torch.int32)
+    indices = torch.randint(0, rows, (batch_size, sentence_size))
+    result = ttnn.embedding(
+        ttnn.from_torch(indices.int(), dtype=ttnn.uint32, layout=input_layout, device=device),
+        ttnn.from_torch(weights, dtype=dtype, layout=weight_layout, device=device),
+        layout=ttnn.TILE_LAYOUT,
+    )
+    assert result.dtype == dtype
+    assert torch.equal(ttnn.to_torch(result).to(weights.dtype), weights[indices])
+
+
 @pytest.mark.parametrize("batch_size", [1, 8, 9])
 @pytest.mark.parametrize("sentence_size", [32, 256, 512])
 @pytest.mark.parametrize("hidden_embedding_dim", [768, 4096])  # Bert_Num_Cols_768, Llama_Num_Cols

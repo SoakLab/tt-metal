@@ -584,8 +584,9 @@ public:
         uint32_t input_slice_width = input_slice_width_end - input_slice_width_start;
         uint32_t output_slice_width = output_slice_width_end - output_slice_width_start;
 
-        bool single_slice =
-            (input_slice_height == std::get<0>(input_shape)) && (input_slice_width == std::get<1>(input_shape));
+        // With much padding or dilation, a slice of the output can need the whole input. It is not the only slice then.
+        const bool single_slice = output_slice_height_start == 0 && output_slice_width_start == 0 &&
+                                  output_slice_height_end >= output_height && output_slice_width_end >= output_width;
         uint32_t width_rounding_value =
             (conv_config.output_layout == tt::tt_metal::Layout::TILE) ? tt::constants::TILE_HEIGHT : 1;
 
@@ -740,8 +741,17 @@ public:
         uint32_t width_rounding_value =
             (conv_config.output_layout == tt::tt_metal::Layout::TILE) ? tt::constants::TILE_HEIGHT : 1;
 
-        bool single_slice =
-            (input_slice_height == std::get<0>(input_shape)) && (input_slice_width == std::get<1>(input_shape));
+        // With much padding or dilation, a slice of the output can need the whole input. It is not the only slice then.
+        const auto [output_height, output_width] = calculate_ct2d_output_image_size(
+            {std::get<0>(input_shape), std::get<1>(input_shape)},
+            kernel_size,
+            stride,
+            padding_n4,
+            output_padding,
+            dilation);
+        const bool single_slice = std::get<0>(output_slice_start) == 0 && std::get<1>(output_slice_start) == 0 &&
+                                  std::get<0>(output_slice_end) >= output_height &&
+                                  std::get<1>(output_slice_end) >= output_width;
 
         if ((output_slice_width % width_rounding_value != 0) && !single_slice) {
             uint32_t additional_padded_width = width_rounding_value - (output_slice_width % width_rounding_value);
