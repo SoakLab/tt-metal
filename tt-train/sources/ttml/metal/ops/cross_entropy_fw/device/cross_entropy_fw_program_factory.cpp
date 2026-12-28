@@ -38,6 +38,9 @@ constexpr uint32_t kInputAddrIdx = 0U;
 constexpr uint32_t kTargetAddrIdx = 1U;
 // writer runtime args
 constexpr uint32_t kOutputAddrIdx = 0U;
+constexpr uint32_t kRowMaxAddrIdx = 3U;
+constexpr uint32_t kRowRecipSumAddrIdx = 4U;
+constexpr uint32_t kNumRowStatsTiles = 2U;
 
 constexpr auto kInputCbIndex = tt::CBIndex::c_0;
 constexpr auto kTargetCbIndex = tt::CBIndex::c_1;
@@ -52,6 +55,8 @@ constexpr auto kExpSumBeforeReductionCbIndex = tt::CBIndex::c_9;
 constexpr auto KExpSumAfterReductionCbIndex = tt::CBIndex::c_10;
 constexpr auto kOutputCbIndex = tt::CBIndex::c_11;
 constexpr auto kMatMulReduceCbIndex = tt::CBIndex::c_12;
+constexpr auto kRowMaxCbIndex = tt::CBIndex::c_13;
+constexpr auto kRowRecipSumCbIndex = tt::CBIndex::c_14;
 
 constexpr uint32_t kNumTargetIndexesTiles = 1U;
 constexpr uint32_t kNumMaskTiles = 1U;
@@ -69,6 +74,7 @@ constexpr uint32_t kPageElementsNumber = 32U;
 
 const std::string kMaskWDefineKey = "DO_MASK_W";
 const std::string kEverythingFitsInL1DefineKey = "EVERYTHING_FITS_IN_L1";
+const std::string kSaveRowStatsDefineKey = "SAVE_ROW_STATS";
 
 }  // namespace
 
@@ -151,7 +157,10 @@ tt::tt_metal::ProgramDescriptor CrossEntropyForwardProgramFactory::create_descri
     const uint64_t required_L1_in_bytes =
         input_memory + mask_scaler_maxmask_memory + max_value_memory + exp_sum_memory + output_memory;
     // Is everything fits in L1
-    const bool everything_fits_in_l1 = required_L1_in_bytes <= available_L1_in_bytes;
+    const bool save_row_stats = tensor_args.row_max.has_value();
+    const uint64_t row_stats_memory =
+        save_row_stats ? kNumRowStatsTiles * (bfloat16_single_tile_size_bytes + float32_single_tile_size_bytes) : 0U;
+    const bool everything_fits_in_l1 = required_L1_in_bytes + row_stats_memory <= available_L1_in_bytes;
 
     const uint32_t num_input_tiles = (everything_fits_in_l1) ? Wt : twice_block_size;
 
@@ -220,6 +229,13 @@ tt::tt_metal::ProgramDescriptor CrossEntropyForwardProgramFactory::create_descri
         bfloat16_single_tile_size_bytes,
         kNumOutputTiles));  // create twice block_size variable it looks like I need 1 tile here
 
+    if (save_row_stats) {
+        program.cbs.push_back(
+            make_cb_descriptor(all_cores, kRowMaxCbIndex, data_format, bfloat16_single_tile_size_bytes, kNumRowStatsTiles));
+        program.cbs.push_back(make_cb_descriptor(
+            all_cores, kRowRecipSumCbIndex, precise_data_format, float32_single_tile_size_bytes, kNumRowStatsTiles));
+    }
+
     // -------------------------------------------------------------------------
     // 3) Create reader/writer kernels
     // -------------------------------------------------------------------------
@@ -253,6 +269,9 @@ tt::tt_metal::ProgramDescriptor CrossEntropyForwardProgramFactory::create_descri
     if (everything_fits_in_l1) {
         defines[kEverythingFitsInL1DefineKey] = "1";
     }
+    if (save_row_stats) {
+        defines[kSaveRowStatsDefineKey] = "1";
+    }
 
     // setup defines for reduce
     // Compute kernel does not compile without these defines
@@ -269,6 +288,10 @@ tt::tt_metal::ProgramDescriptor CrossEntropyForwardProgramFactory::create_descri
 
     std::vector<uint32_t> writer_compile_time_args{block_size, Wt};
     tt::tt_metal::TensorAccessorArgs(output_buffer).append_to(writer_compile_time_args);
+    if (save_row_stats) {
+        tt::tt_metal::TensorAccessorArgs(tensor_args.row_max->buffer()).append_to(writer_compile_time_args);
+        tt::tt_metal::TensorAccessorArgs(tensor_args.row_recip_sum->buffer()).append_to(writer_compile_time_args);
+    }
     program.kernels.push_back(  // kWriterKernelIdx
         make_writer_kernel_descriptor(all_cores, writer_compile_time_args, defines, kWriterKernelPath));
 
@@ -308,7 +331,12 @@ tt::tt_metal::ProgramDescriptor CrossEntropyForwardProgramFactory::create_descri
     for_each_core_with_work(split, [&](const CoreWork& work) {
         const auto& [core, core_index, num_rows, start_row, in_group_1] = work;
         reader.emplace_runtime_args(core, {input_buffer, target_buffer, num_rows, start_row});
-        writer.emplace_runtime_args(core, {output_buffer, num_rows, start_row});
+        std::vector<std::variant<uint32_t, tt::tt_metal::Buffer*>> writer_args{output_buffer, num_rows, start_row};
+        if (save_row_stats) {
+            writer_args.emplace_back(tensor_args.row_max->buffer());
+            writer_args.emplace_back(tensor_args.row_recip_sum->buffer());
+        }
+        writer.emplace_runtime_args(core, writer_args);
     });
 
     // -------------------------------------------------------------------------
@@ -341,6 +369,10 @@ void CrossEntropyForwardProgramFactory::override_runtime_arguments(
 
         auto& writer_args = writer_runtime_args[core.x][core.y];
         writer_args[kOutputAddrIdx] = output_addr;
+        if (tensor_args.row_max.has_value()) {
+            writer_args[kRowMaxAddrIdx] = tensor_args.row_max->buffer()->address();
+            writer_args[kRowRecipSumAddrIdx] = tensor_args.row_recip_sum->buffer()->address();
+        }
     });
 }
 

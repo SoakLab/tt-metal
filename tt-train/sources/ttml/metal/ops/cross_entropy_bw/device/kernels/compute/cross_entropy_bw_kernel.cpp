@@ -46,6 +46,13 @@ constexpr auto cb_exp_sum_before_reduction = tt::CBIndex::c_7;
 constexpr auto cb_exp_sum_after_reduction = tt::CBIndex::c_8;
 constexpr auto cb_mat_mul_reduce = tt::CBIndex::c_9;
 constexpr auto cb_output = tt::CBIndex::c_10;
+#ifdef SCALE_BY_GRAD
+constexpr auto cb_grad_scale = tt::CBIndex::c_11;  // the loss's gradient, one value
+constexpr auto cb_scaled_recip = tt::CBIndex::c_13;  // 1 / sum(exp(x - max)) * gradient of the current row
+constexpr auto cb_recip = cb_scaled_recip;
+#else
+constexpr auto cb_recip = cb_exp_sum_after_reduction;
+#endif
 
 constexpr uint32_t onetile = 1U;
 
@@ -375,18 +382,46 @@ void kernel_main() {
         cb_wait_front(cb_max_mask, onetile);
     }
     cb_wait_front(cb_reduction_scaler, onetile);
+#ifdef SCALE_BY_GRAD
+    cb_wait_front(cb_grad_scale, onetile);
+#endif
 
     compute_kernel_hw_startup(cb_input, cb_input, cb_output);
     copy_init(cb_input);
 
     for (uint32_t row = 0; row < num_rows_per_core; ++row) {
+#ifndef USE_ROW_STATS  // else the reader puts the forward pass's max and 1 / sum into those buffers
         find_max_value_in_row();  // find max value in each row
         reduce_max_value();       // reduce max value to cb_max_value_after_reduction
 
         calculate_sum_exp_x();  // calculate sum of exp(x - max(x))
         reduce_sum_exp_x();     // reduce sum(exp(x - max(x))), take log and push to cb_exp_sum_after_reduction
+#endif
 
         cb_wait_front(cb_exp_sum_after_reduction, onetile);  //  wait log(sum(exp(x - max(x)))
+#ifdef SCALE_BY_GRAD
+        {
+            // 1 / sum times the gradient, broadcast over the tile, once per row
+            tile_regs_acquire();
+            reconfig_data_format(cb_exp_sum_after_reduction, cb_exp_sum_after_reduction);
+            compute_kernel_hw_startup(cb_exp_sum_after_reduction, cb_exp_sum_after_reduction);
+            unary_bcast_init<BroadcastType::COL>(cb_exp_sum_after_reduction);
+            unary_bcast<BroadcastType::COL>(cb_exp_sum_after_reduction, /* tile idx */ 0, /* reg tile idx */ 0);
+            reconfig_data_format(cb_grad_scale, cb_grad_scale);
+            unary_bcast_init<BroadcastType::SCALAR>(cb_grad_scale);
+            unary_bcast<BroadcastType::SCALAR>(cb_grad_scale, /* tile idx */ 0, /* reg tile idx */ 1);
+            mul_binary_tile_init();
+            mul_binary_tile(0, 1, 0);
+            tile_regs_commit();
+            cb_reserve_back(cb_scaled_recip, onetile);
+            tile_regs_wait();
+            pack_reconfig_data_format(cb_scaled_recip);
+            pack_tile(0, cb_scaled_recip);
+            tile_regs_release();
+            cb_push_back(cb_scaled_recip, onetile);
+            cb_wait_front(cb_scaled_recip, onetile);
+        }
+#endif
 
         const uint32_t working_register = 0;
         const uint32_t sum_exp_register = block_size;
@@ -398,12 +433,11 @@ void kernel_main() {
             cb_reserve_back(cb_output, block_size);
 
             tile_regs_acquire();
-            reconfig_data_format(cb_exp_sum_after_reduction, cb_exp_sum_after_reduction);
+            reconfig_data_format(cb_recip, cb_recip);
             // TODO(#52395): compute_kernel_hw_startup is a call-once API; this mid-kernel re-init (preserving the pre-cleanup full-init behaviour) should become a targeted DST re-arm.
-            compute_kernel_hw_startup(cb_exp_sum_after_reduction, cb_exp_sum_after_reduction);
-            unary_bcast_init<BroadcastType::COL>(cb_exp_sum_after_reduction);
-            unary_bcast<BroadcastType::COL>(
-                cb_exp_sum_after_reduction, /* tile idx */ 0, /* reg tile idx */ sum_exp_register);
+            compute_kernel_hw_startup(cb_recip, cb_recip);
+            unary_bcast_init<BroadcastType::COL>(cb_recip);
+            unary_bcast<BroadcastType::COL>(cb_recip, /* tile idx */ 0, /* reg tile idx */ sum_exp_register);
 
             for (uint32_t block_idx = 0; block_idx < block_size; ++block_idx) {
 #ifdef EVERYTHING_FITS_IN_L1
@@ -465,6 +499,9 @@ void kernel_main() {
 
         cb_pop_front(cb_max_value_after_reduction, onetile);  // pop tile after reduction
         cb_pop_front(cb_exp_sum_after_reduction, onetile);    // pop tile after reduction
+#ifdef SCALE_BY_GRAD
+        cb_pop_front(cb_scaled_recip, onetile);
+#endif
 
 #ifdef EVERYTHING_FITS_IN_L1
         cb_pop_front(cb_input, Wt);  // pop Wt tiles from input buffer
@@ -477,4 +514,7 @@ void kernel_main() {
         cb_pop_front(cb_max_mask, onetile);
     }
     cb_pop_front(cb_reduction_scaler, onetile);
+#ifdef SCALE_BY_GRAD
+    cb_pop_front(cb_grad_scale, onetile);
+#endif
 }

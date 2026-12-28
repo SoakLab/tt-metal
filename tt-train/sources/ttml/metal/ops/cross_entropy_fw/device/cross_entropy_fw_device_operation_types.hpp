@@ -15,6 +15,11 @@ struct CrossEntropyForwardInputs {
     const ttnn::Tensor& target;
 
     std::optional<ttnn::Tensor> preallocated_output;
+    // Per row of the input: its largest value (BFLOAT16) and 1 / sum(exp(x - max)) (FLOAT32), in TILE tensors of the
+    // shape of the loss, (N, 1, H, 1). cross_entropy_fw writes them if given, and cross_entropy_bw then starts from them
+    // instead of reading every row twice more.
+    std::optional<ttnn::Tensor> row_max;
+    std::optional<ttnn::Tensor> row_recip_sum;
 };
 
 using operation_attributes_t = CrossEntropyForwardParams;

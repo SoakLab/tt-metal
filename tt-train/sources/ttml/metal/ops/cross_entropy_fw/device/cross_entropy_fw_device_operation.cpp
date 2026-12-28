@@ -46,6 +46,25 @@ void CrossEntropyForwardDeviceOperation::validate_on_program_cache_miss(
     if (preallocated_output_tensor.has_value()) {
         check_device_tensor(preallocated_output_tensor.value(), "CrossEntropyForward", "Preallocated Output");
     }
+
+    TT_FATAL(
+        tensor_args.row_max.has_value() == tensor_args.row_recip_sum.has_value(),
+        "CrossEntropyForward: row_max and row_recip_sum are given together or not at all");
+    if (tensor_args.row_max.has_value()) {
+        auto row_shape = input_tensor.logical_shape();
+        row_shape[-1] = 1U;
+        for (const auto& [stats, dtype, what] :
+             {std::tuple{&*tensor_args.row_max, tt::tt_metal::DataType::BFLOAT16, "Row max"},
+              std::tuple{&*tensor_args.row_recip_sum, tt::tt_metal::DataType::FLOAT32, "Row recip sum"}}) {
+            check_device_tensor(*stats, "CrossEntropyForward", what, {.dtypes = {dtype}, .layout = tt::tt_metal::Layout::TILE});
+            TT_FATAL(
+                stats->logical_shape() == row_shape,
+                "CrossEntropyForward: {} must have the shape {}, got {}",
+                what,
+                row_shape,
+                stats->logical_shape());
+        }
+    }
 }
 
 CrossEntropyForwardDeviceOperation::spec_return_value_t CrossEntropyForwardDeviceOperation::compute_output_specs(
@@ -91,7 +110,9 @@ ttml::metal::ops::cross_entropy_fw::device::CrossEntropyForwardDeviceOperation::
 ttml_cross_entropy_fw(
     const ttnn::Tensor& input_tensor,
     const ttnn::Tensor& target_tensor,
-    const std::optional<ttnn::Tensor>& preallocated_output) {
+    const std::optional<ttnn::Tensor>& preallocated_output,
+    const std::optional<ttnn::Tensor>& row_max,
+    const std::optional<ttnn::Tensor>& row_recip_sum) {
     using OperationType = ttml::metal::ops::cross_entropy_fw::device::CrossEntropyForwardDeviceOperation;
 
     auto operation_attributes = OperationType::operation_attributes_t{};
@@ -99,6 +120,8 @@ ttml_cross_entropy_fw(
         .input = input_tensor,
         .target = target_tensor,
         .preallocated_output = preallocated_output,
+        .row_max = row_max,
+        .row_recip_sum = row_recip_sum,
     };
 
     return ttnn::device_operation::launch<OperationType>(operation_attributes, tensor_args);
