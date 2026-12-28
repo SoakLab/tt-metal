@@ -4,6 +4,9 @@ This branch is the port of [tt-metal](https://github.com/tenstorrent/tt-metal) t
 [tt-wind](https://github.com/luxlith/tt-wind) driver** and Blackhole p100 and p150 cards. A community project, not made or
 supported by Tenstorrent. [한국어](README.ko.md)
 
+**Not published yet:** the packages of TT-NN and SFPI for Windows, and the ports of tt-exalens, TT-Forge and TT-Lang. They
+follow soon; until then the links to them lead nowhere, and TT-NN has to be built.
+
 | Part | What it is | On Windows |
 |---|---|---|
 | TT-Metalium (`tt_metal/`) | programs for the cores of the card, in C++ | works |

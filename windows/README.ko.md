@@ -4,6 +4,9 @@
 [tt-wind](https://github.com/luxlith/tt-wind) 드라이버와 함께** Blackhole p100, p150 카드를 씁니다. 개인이 만드는
 프로젝트이며 Tenstorrent가 만들거나 지원하지 않습니다. [English](README.md)
 
+**아직 공개하지 않은 것:** 윈도우용 TT-NN과 SFPI의 설치 꾸러미, tt-exalens와 TT-Forge와 TT-Lang의 윈도우용 포트.
+곧 이어서 올립니다. 그때까지 이것들을 가리키는 링크는 열리지 않고, TT-NN은 직접 빌드해야 합니다.
+
 | 부분 | 무엇인가 | 윈도우에서 |
 |---|---|---|
 | TT-Metalium (`tt_metal/`) | 카드의 코어에서 돌 프로그램을 C++로 만드는 도구 | 됩니다 |
