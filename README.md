@@ -5,6 +5,8 @@
 > - **Start here: [windows/README.md](windows/README.md)** (matching versions, build, first program, what was tested, what
 >   does not work) · [한국어 안내](windows/README.ko.md)
 > - [TT-NN on Windows](windows/README.md#tt-nn) · [TT-LLK on Windows](windows/README.md#tt-llk)
+> - **[What this fork changed](windows/changes.md)** since the fork, and how it works: TT-NN, TT-Train and TT-LLK on Windows,
+>   firmware 19.18, faster matrix products and attention, products in FP32 and FP64 · [한국어](windows/changes.ko.md)
 >
 > Below is upstream's text for Linux, unchanged.
 

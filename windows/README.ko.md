@@ -4,6 +4,9 @@
 [tt-wind](https://github.com/luxlith/tt-wind) 드라이버와 함께** Blackhole p100, p150 카드를 씁니다. 개인이 만드는
 프로젝트이며 Tenstorrent가 만들거나 지원하지 않습니다. [English](README.md)
 
+**[이 포크에서 바꾼 것과 동작 방식](changes.ko.md):** 포크한 뒤에 윈도우, 속도, 정확도를 위해 바꾼 것을 모두 적고 하나하나
+자세히 설명했습니다.
+
 **아직 공개하지 않은 것:** 윈도우용 TT-NN과 SFPI의 설치 꾸러미, tt-exalens와 TT-Forge와 TT-Lang의 윈도우용 포트.
 곧 이어서 올립니다. 그때까지 이것들을 가리키는 링크는 열리지 않고, TT-NN은 직접 빌드해야 합니다.
 
