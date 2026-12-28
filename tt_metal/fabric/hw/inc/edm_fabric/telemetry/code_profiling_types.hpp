@@ -5,8 +5,6 @@
 #pragma once
 
 #include <cstdint>
-#include <bit>
-
 #include "hostdevcommon/tt_compiler.h"
 /**
  * @brief Enumeration of code profiling timer types as bitfield

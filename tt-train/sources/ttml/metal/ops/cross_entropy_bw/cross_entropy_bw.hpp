@@ -14,9 +14,6 @@ ttnn::Tensor cross_entropy_bw(
     const ttnn::Tensor& input,   // logits : model output (N, 1, H, W)
     const ttnn::Tensor& target,  // target : ground truth (N, H)
     const ttnn::Tensor& grad,    // grad : support only  (1, 1, 1, 1)
-    float scaler,
-    // The statistics that cross_entropy_fw wrote, if it was given them
-    const std::optional<ttnn::Tensor>& row_max = std::nullopt,
-    const std::optional<ttnn::Tensor>& row_recip_sum = std::nullopt);
+    float scaler);
 
 }  // namespace ttml::metal

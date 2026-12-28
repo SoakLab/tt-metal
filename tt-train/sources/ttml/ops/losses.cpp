@@ -14,9 +14,9 @@
 #include "metal/operations.hpp"
 #include "ops/binary_ops.hpp"
 #include "ops/unary_ops.hpp"
-#include "ttnn/operations/moreh/moreh_mean/moreh_mean.hpp"
 #include "ttnn/operations/moreh/moreh_nll_loss/moreh_nll_loss.hpp"
 #include "ttnn/operations/moreh/moreh_nll_loss_backward/moreh_nll_loss_backward.hpp"
+#include "ttnn/operations/reduction/generic/generic_reductions.hpp"
 #include "ttnn_fixed/trivial_ttnn_ops.hpp"
 
 namespace ttml::ops {
@@ -71,23 +71,7 @@ autograd::TensorPtr cross_entropy_loss(
                 target_shape));
     }
 
-    // The backward pass starts from the max and the exp sum of every row that the forward pass finds anyway, as
-    // FlashAttention keeps the log-sum-exp: it then reads the logits once instead of three times.
-    std::optional<ttnn::Tensor> row_max;
-    std::optional<ttnn::Tensor> row_recip_sum;
-    if (autograd::ctx().get_gradient_mode() == autograd::GradMode::ENABLED) {
-        auto row_shape = prediction_shape;
-        row_shape[-1] = 1U;
-        const auto row_stats = [&](ttnn::DataType dtype) {
-            return ttnn::create_device_tensor(
-                tt::tt_metal::TensorSpec(
-                    row_shape, tt::tt_metal::TensorLayout(dtype, ttnn::Layout::TILE, ttnn::DRAM_MEMORY_CONFIG)),
-                &autograd::ctx().get_device());
-        };
-        row_max = row_stats(ttnn::DataType::BFLOAT16);
-        row_recip_sum = row_stats(ttnn::DataType::FLOAT32);
-    }
-    auto loss = ttml::metal::cross_entropy_fw(prediction->get_value(), target->get_value(), row_max, row_recip_sum);
+    auto loss = ttml::metal::cross_entropy_fw(prediction->get_value(), target->get_value());
     autograd::TensorPtr out;
 
     if (reduce == ReduceType::NONE) {
@@ -95,23 +79,26 @@ autograd::TensorPtr cross_entropy_loss(
     } else {
         auto shape = ttnn::Shape({1, 1, 1, 1});
         out = autograd::create_tensor(core::empty(shape, &autograd::ctx().get_device(), loss.memory_config()));
-        ttnn::moreh_mean(
+        ttnn::mean(
             loss,
-            std::nullopt,
-            true,
-            std::nullopt,
-            out->get_value(),
-            std::nullopt,
-            /* device_compute_kernel_config */ core::ComputeKernelConfig::precise());
+            /* dim */ std::nullopt,
+            /* keepdim */ true,
+            /* memory_config */ std::nullopt,
+            /* compute_kernel_config */ core::ComputeKernelConfig::precise(),
+            /* scalar */ 1.0F,
+            /* sub_core_grids */ std::nullopt,
+            /* fast_and_approximate_mode */ false,
+            /* output_layout */ std::nullopt,
+            /* output */ out->get_value());
     }
-    autograd::GradFunction grad = [target, prediction, out, reduce, row_max, row_recip_sum]() {
+    autograd::GradFunction grad = [target, prediction, out, reduce]() {
         float scaler = 1.0F;
         if (reduce == ReduceType::MEAN) {
             auto volume = target->get_value().logical_volume();
             scaler = 1.0F / static_cast<float>(volume);
         }
-        auto grad = ttml::metal::cross_entropy_bw(
-            prediction->get_value(), target->get_value(), out->get_grad(), scaler, row_max, row_recip_sum);
+        auto grad =
+            ttml::metal::cross_entropy_bw(prediction->get_value(), target->get_value(), out->get_grad(), scaler);
         prediction->add_grad(grad);
     };
 

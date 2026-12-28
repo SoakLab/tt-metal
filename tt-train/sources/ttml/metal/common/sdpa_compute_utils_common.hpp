@@ -6,9 +6,7 @@
 
 #include <cstdint>
 
-#include "api/compute/bcast.h"
 #include "api/compute/compute_kernel_api.h"
-#include "api/compute/reconfig_data_format.h"
 #include "api/compute/eltwise_unary/exp.h"
 
 #ifdef TRISC_MATH
@@ -77,6 +75,15 @@ inline void sdpa_calculate_exponential_first_column() {
         DST_ACCUM_MODE,
         /*CLAMP_NEGATIVE*/ false,
         ITERATIONS_HALF_FACE>(/*unused scale*/ 0);
+
+    // ADDR_MOD_6 is the LLK's dest += 2 invariant (set by _llk_math_hw_configure_), which every op that
+    // reprograms it restores before returning: the next SFPU op (e.g. binary_max_tile) would step by 4.
+    addr_mod_t{
+        .srca = {.incr = 0},
+        .srcb = {.incr = 0},
+        .dest = {.incr = 2},
+    }
+        .set(ADDR_MOD_6);
 }
 
 #endif  // ARCH_BLACKHOLE
@@ -167,10 +174,22 @@ inline void sdpa_exp_tile_init() {
     sdpa_exp_tile_init</*approx*/ false, /*SCALE_EN*/ false>();
 }
 
-// Arch-dispatched scaled exp: exp(scale * x) over 8 face groups.
-//   WH: pre-multiplies by the BF16 scale via sfpi then calls accurate exp directly.
+// Arch-dispatched scaled exp, exp(scale * x): sdpa_exp_tile_scaled_init once, then sdpa_exp_tile_scaled /
+// sdpa_exp_tile_first_column_scaled per DST tile. The init's state (BH: the scale in LREG12/13) survives
+// the FPU ops and packs of a DST pass, so a helper that runs several exps per pass inits once per call;
+// call it again after any other SFPU op's init. ADDR_MOD_6 is not part of that state: it is the LLK's
+// dest += 2 invariant, and the first-column exp restores it after stepping by 4.
+//   WH: pre-multiplies by the BF16 scale via sfpi then calls accurate exp directly; nothing to init.
 //       `scaler_bf16` carries the host-side RNE conversion of `scaler_fp32` (low 16 bits).
 //   BH: folds the full FP32 scale into LREG12 at init time — one SFPU op fewer per element.
+template <uint32_t scaler_fp32>
+inline void sdpa_exp_tile_scaled_init() {
+#ifdef ARCH_BLACKHOLE
+    sdpa_exp_tile_init</*approx*/ false, /*SCALE_EN*/ true, scaler_fp32>();
+#endif
+}
+
+// Full tile, 8 face groups.
 template <uint32_t scaler_fp32, uint32_t scaler_bf16>
 inline void sdpa_exp_tile_scaled(uint32_t idst) {
 #ifdef ARCH_WORMHOLE
@@ -181,12 +200,11 @@ inline void sdpa_exp_tile_scaled(uint32_t idst) {
         VectorMode::RC);
 #endif
 #elif defined(ARCH_BLACKHOLE)
-    sdpa_exp_tile_init</*approx*/ false, /*SCALE_EN*/ true, scaler_fp32>();
     sdpa_exp_tile(idst);
 #endif
 }
 
-// Arch-dispatched scaled first-column exp: exp(scale * x) over column 0 only (4 iterations).
+// Column 0 only (4 iterations).
 template <uint32_t scaler_fp32, uint32_t scaler_bf16>
 inline void sdpa_exp_tile_first_column_scaled(uint32_t idst) {
 #ifdef ARCH_WORMHOLE
@@ -200,57 +218,6 @@ inline void sdpa_exp_tile_first_column_scaled(uint32_t idst) {
         VectorMode::C);
 #endif
 #elif defined(ARCH_BLACKHOLE)
-    sdpa_exp_tile_init</*approx*/ false, /*SCALE_EN*/ true, scaler_fp32>();
     MATH((sdpa_exp_tile_first_column(idst)));
 #endif
-}
-
-#ifdef TRISC_MATH
-// exp(scale * x) in FP32, accurate to the last bits, on ITERATIONS rows of DST_STRIDE.
-template <uint32_t scaler_fp32, int ITERATIONS, int DST_STRIDE>
-inline void sdpa_scaled_exp_accurate() {
-    const sfpi::vFloat scale = __builtin_bit_cast(float, scaler_fp32);
-    for (int d = 0; d < ITERATIONS; d++) {
-        sfpi::vFloat val = sfpi::dst_reg[0] * scale;
-        sfpi::dst_reg[0] = ckernel::sfpu::_sfpu_exp_accurate_<DST_ACCUM_MODE>(val);
-        sfpi::dst_reg += DST_STRIDE;
-    }
-}
-#endif  // TRISC_MATH
-
-// exp(scale * x) on the first column of a tile, accurate in FP32. For the factor that rescales the running sums of
-// online softmax after every K chunk: an error in it weighs the earlier chunks less, by a little more after every
-// chunk, so it must be far smaller than that of the exp of the scores.
-template <uint32_t scaler_fp32>
-inline void sdpa_exp_tile_first_column_scaled_accurate(uint32_t idst) {
-    exp_tile_init</* approx */ false>();
-#ifdef TRISC_MATH
-    _llk_math_eltwise_unary_sfpu_params_(
-        sdpa_scaled_exp_accurate<scaler_fp32, /* ITERATIONS */ 4, /* DST_STRIDE */ 2>, idst, VectorMode::C);
-#endif
-}
-
-// Init for unary_bcast<BroadcastType::COL>(cb, ...) inside a tile_regs_acquire block. It takes the path unary_bcast
-// itself takes for cb (see unary_bcast and unary_bcast_init in api/compute/bcast.h): a CB whose unpack DST format is
-// 32-bit, which UnpackToDestFp32 makes of an FP32 CB, is unpacked to DST (A2D); any other one goes through SrcB (B2D).
-// An init for the other path leaves the math thread waiting for data that never arrives, and the kernel hangs. It
-// reprograms only the UNPACK and MATH MOPs, without unary_bcast_init's sentinel bookkeeping. The A2D path sets SrcA's
-// format to cb's, the B2D path SrcB's; a caller that relies on the previous one reconfigures it afterwards.
-inline void init_unary_bcast_col(uint32_t cb) {
-    bool to_dest = false;
-#if defined(TRISC_UNPACK) || defined(TRISC_MATH)
-    const std::uint32_t dst_format = get_operand_dst_format(cb);
-    to_dest = dst_format == static_cast<std::uint32_t>(DataFormat::Float32) ||
-              dst_format == static_cast<std::uint32_t>(DataFormat::UInt32) ||
-              dst_format == static_cast<std::uint32_t>(DataFormat::Int32);
-#endif
-    if (to_dest) {
-        reconfig_data_format_srca(cb);
-        UNPACK((llk_unpack_A_init<BroadcastType::COL, false, EltwiseBinaryReuseDestType::NONE, true>(false, false, cb)));
-        MATH((llk_math_eltwise_unary_datacopy_init<ckernel::DataCopyType::A2D, DST_ACCUM_MODE, BroadcastType::COL>(cb)));
-    } else {
-        reconfig_data_format_srcb(cb);
-        UNPACK((llk_unpack_A_init<BroadcastType::COL, false, EltwiseBinaryReuseDestType::NONE, false>(false, false, cb)));
-        MATH((llk_math_eltwise_unary_datacopy_init<ckernel::DataCopyType::B2D, DST_ACCUM_MODE, BroadcastType::COL>(cb)));
-    }
 }

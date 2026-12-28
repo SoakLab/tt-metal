@@ -12,7 +12,7 @@
 #include "ttnn/operations/ccl/ccl_host_datastructures.hpp"
 #include "ttnn/operations/ccl/ccl_common.hpp"
 #include "ttnn/global_semaphore.hpp"
-#include <tt-metalium/core_coord.hpp>
+#include <tt-metalium/vocabulary/core_coord.hpp>
 
 // Pulls in the full definition of tt::tt_metal::GlobalSemaphoreImpl. This header (or a struct it
 // defines) stores a GlobalSemaphore by value (directly, in std::optional, or in std::vector), and

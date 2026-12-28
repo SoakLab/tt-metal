@@ -13,6 +13,7 @@
 #include "tt_stl/small_vector.hpp"
 #include "scatter/scatter_enums.hpp"
 #include "ttnn/operations/core/core.hpp"
+#include "ttnn/operations/core/to_memory_config/to_memory_config_op.hpp"
 #include "ttnn/operations/reduction/reduction_common/reduction_common.hpp"
 #include "ttnn/tensor/shape/shape.hpp"
 #include "ttnn/operations/data_movement/transpose/transpose.hpp"
@@ -273,12 +274,10 @@ Tensor scatter(
     // validate_inputs covers ranks and shapes only; dtype, sharding, buffer and device rules live in
     // the device operation. Run them here, before the pre-scatter transforms launch any device work,
     // so a bad call fails fast instead of after (or instead of, if one hangs) those transforms.
-    // These rules see the caller's tensors, not the transformed ones, which differs in two cases:
-    // - to_layout(ROW_MAJOR) turns a BFLOAT8_B tensor into BFLOAT16, so a BFLOAT8_B operand mixed with
-    //   a BFLOAT16 one is rejected here; it used to pass once both were untilized. The output is
-    //   BFLOAT16 either way, so convert to one dtype first.
-    // - reshape in pad_rank_up_to_4d can turn a sharded rank < 4 operand interleaved, so such an
-    //   operand is rejected here even if it used to reach the device operation interleaved.
+    // These rules see the caller's tensors, not the transformed ones. Of the properties they check,
+    // the transforms change only dtype: to_layout(ROW_MAJOR) turns a BFLOAT8_B tensor into BFLOAT16, so the device
+    // operation compares input and source dtypes as untilized, and a BFLOAT8_B operand mixed with a
+    // BFLOAT16 one is accepted here, as it is after the transforms.
     ttnn::prim::ScatterDeviceOperation::validate_on_program_cache_miss(
         ttnn::prim::ScatterParams{
             normalized_dim,
@@ -320,16 +319,28 @@ Tensor scatter(
 
     const auto reduction = get_scatter_reduction_type_from_string(opt_reduction_string);
 
+    // Writer pages whole rows; for a sub-row (width/block) sharded output, compute interleaved then reshard.
+    const bool rm_sharded_detour =
+        final_memory_config.is_sharded() &&
+        final_memory_config.memory_layout() != tt::tt_metal::TensorMemoryLayout::HEIGHT_SHARDED;
+    const MemoryConfig prim_memory_config =
+        rm_sharded_detour
+            ? MemoryConfig(tt::tt_metal::TensorMemoryLayout::INTERLEAVED, final_memory_config.buffer_type())
+            : final_memory_config;
+
     Tensor output = ttnn::prim::scatter(
         transformed_input_tensor,
         normalized_dim,
         transformed_index_tensor,
         transformed_source_tensor,
-        final_memory_config,
+        prim_memory_config,
         reduction,
         sub_core_grid);
     output = post_scatter_transform_tensor(
         output, normalized_dim, input_tensor_is_dim_last_idx, original_input_tensor_lshape, original_layout);
+    if (rm_sharded_detour) {
+        output = ttnn::to_memory_config(output, final_memory_config, std::nullopt);
+    }
     return output;
 }
 

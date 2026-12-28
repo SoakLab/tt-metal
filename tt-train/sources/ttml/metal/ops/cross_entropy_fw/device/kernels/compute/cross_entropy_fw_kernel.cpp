@@ -45,8 +45,6 @@ constexpr auto cb_exp_sum_before_reduction = tt::CBIndex::c_9;
 constexpr auto cb_exp_sum_after_reduction = tt::CBIndex::c_10;
 constexpr auto cb_output = tt::CBIndex::c_11;
 constexpr auto cb_mat_mul_reduce = tt::CBIndex::c_12;
-constexpr auto cb_row_max = tt::CBIndex::c_13;
-constexpr auto cb_row_recip_sum = tt::CBIndex::c_14;
 
 constexpr uint32_t onetile = 1;
 
@@ -164,9 +162,6 @@ void reduce_max_value() {
     // reduce max value and push it to cb_max_value_after_reduction
     cb_wait_front(cb_max_value_before_reduction, onetile);
     cb_reserve_back(cb_max_value_after_reduction, onetile);
-#ifdef SAVE_ROW_STATS
-    cb_reserve_back(cb_row_max, onetile);
-#endif
 
     const uint32_t reduction_register = 0;
     tile_regs_acquire();
@@ -186,15 +181,9 @@ void reduce_max_value() {
 
     pack_reconfig_data_format(cb_max_value_after_reduction);
     pack_tile(reduction_register, cb_max_value_after_reduction);
-#ifdef SAVE_ROW_STATS
-    pack_tile(reduction_register, cb_row_max);  // in the same format
-#endif
     tile_regs_release();
 
     cb_push_back(cb_max_value_after_reduction, onetile);   // push tile after reduction
-#ifdef SAVE_ROW_STATS
-    cb_push_back(cb_row_max, onetile);
-#endif
     cb_pop_front(cb_max_value_before_reduction, onetile);  // pop tile before reduction
 }
 
@@ -332,9 +321,6 @@ void reduce_log_sum_exp_x() {
     // reduce exp sum to cb_exp_sum_after_reduction
     cb_wait_front(cb_exp_sum_before_reduction, onetile);
     cb_reserve_back(cb_exp_sum_after_reduction, onetile);
-#ifdef SAVE_ROW_STATS
-    cb_reserve_back(cb_row_recip_sum, onetile);
-#endif
 
     cb_wait_front(cb_mat_mul_reduce, onetile);
 
@@ -347,13 +333,6 @@ void reduce_log_sum_exp_x() {
     matmul_init(cb_exp_sum_before_reduction, cb_mat_mul_reduce, 0);
     matmul_tiles(
         cb_exp_sum_before_reduction, cb_mat_mul_reduce, /* tile_idx */ 0, /* tile_idx */ 0, reduction_register);
-#ifdef SAVE_ROW_STATS
-    // 1 / sum(exp(x - max(x))) for the backward pass, computed as cross_entropy_bw computes it
-    const uint32_t recip_register = 1;
-    matmul_tiles(cb_exp_sum_before_reduction, cb_mat_mul_reduce, /* tile_idx */ 0, /* tile_idx */ 0, recip_register);
-    recip_tile_init();
-    recip_tile(recip_register);
-#endif
 
     // log(sum(exp(x - max(x))))
     log_tile_init();
@@ -363,14 +342,8 @@ void reduce_log_sum_exp_x() {
     tile_regs_wait();
     pack_reconfig_data_format(cb_exp_sum_after_reduction);
     pack_tile(/* tile_idx */ reduction_register, cb_exp_sum_after_reduction);
-#ifdef SAVE_ROW_STATS
-    pack_tile(recip_register, cb_row_recip_sum);  // in the same format
-#endif
     tile_regs_release();
     cb_push_back(cb_exp_sum_after_reduction, onetile);
-#ifdef SAVE_ROW_STATS
-    cb_push_back(cb_row_recip_sum, onetile);
-#endif
     cb_pop_front(cb_exp_sum_before_reduction, onetile);
 }
 

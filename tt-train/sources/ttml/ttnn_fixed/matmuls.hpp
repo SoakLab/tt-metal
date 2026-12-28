@@ -16,13 +16,16 @@ ttnn::Tensor matmul(
     bool transpose_b = false,
     std::optional<ttnn::Tensor> output_tensor = std::nullopt);
 
-// A gradient that is not needed (frozen operand) is returned as an empty tensor and costs nothing.
-std::pair<ttnn::Tensor, ttnn::Tensor> matmul_backward(
+struct MatmulBackwardGrads {
+    bool a = true;
+    bool b = true;
+};
+
+std::pair<std::optional<ttnn::Tensor>, std::optional<ttnn::Tensor>> matmul_backward(
     const ttnn::Tensor& a,
     const ttnn::Tensor& b,
     const ttnn::Tensor& out_grad,
     bool transpose_a = false,
     bool transpose_b = false,
-    bool needs_a_grad = true,
-    bool needs_b_grad = true);
+    MatmulBackwardGrads grads = {});
 }  // namespace ttml::ttnn_fixed

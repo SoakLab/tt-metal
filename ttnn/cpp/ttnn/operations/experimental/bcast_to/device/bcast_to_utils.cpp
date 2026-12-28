@@ -6,6 +6,7 @@
 
 #include <fmt/core.h>
 #include <fmt/format.h>
+#include <tt_stl/assert.hpp>
 #include <tt_stl/unreachable.hpp>
 
 namespace ttnn::operations::experimental::broadcast_to {
@@ -35,6 +36,7 @@ BcastToKernelConfig::BcastToKernelConfig(SubtileBroadcastType subtile_broadcast_
             writer_kernel = KernelName::WriterColBcast;
             compute_kernel = KernelName::ComputeColBcast;
             break;
+        default: TT_THROW("Unsupported subtile broadcast type");
     }
 }
 

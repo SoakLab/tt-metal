@@ -7,6 +7,7 @@
 #include "autograd/auto_context.hpp"
 #include "autograd/graph_utils.hpp"
 #include "core/compute_kernel_config.hpp"
+#include "core/distributed/distributed.hpp"
 #include "ttnn/operations/creation/creation.hpp"
 #include "ttnn/operations/matmul/matmul.hpp"
 #include "ttnn/operations/moreh/moreh_linear_backward/moreh_linear_backward.hpp"
@@ -26,29 +27,35 @@ void ttnn_linear_backward(
     const auto& tensor_value = tensor->get_value();
     auto volume_without_features =
         tensor_value.logical_volume() / static_cast<uint64_t>(tensor_value.logical_shape()[-1]);
-    auto reshaped_tensor = ttnn::reshape(
-        tensor_value, ttnn::Shape({static_cast<uint32_t>(volume_without_features), tensor_value.logical_shape()[-1]}));
 
     auto reshaped_grad = ttnn::reshape(
         out->get_grad(),
         ttnn::Shape({static_cast<uint32_t>(volume_without_features), out->get_grad().logical_shape()[-1]}));
-    // Each gradient is a full matmul. Compute only the ones that are kept: with LoRA the base weight is frozen,
-    // and its gradient is as large as the weight itself.
+
+    if (weight->get_requires_grad()) {
+        auto reshaped_tensor = ttnn::reshape(
+            tensor_value,
+            ttnn::Shape({static_cast<uint32_t>(volume_without_features), tensor_value.logical_shape()[-1]}));
+        auto reshaped_weight_grad =
+            ttnn_fixed::matmul(reshaped_grad, reshaped_tensor, /* transpose_a */ true, /* transpose_b */ false);
+        auto weight_grad = ttnn::reshape(reshaped_weight_grad, weight->get_value().logical_shape());
+        core::distributed::label_grad_like_parameter_shards(weight->get_value(), weight_grad);
+        weight->add_grad(weight_grad);
+    }
+
+    if (tensor->get_requires_grad()) {
+        auto reshaped_tensor_grad =
+            ttnn_fixed::matmul(reshaped_grad, weight->get_value(), /* transpose_a */ false, /* transpose_b */ false);
+        auto tensor_grad = ttnn::reshape(reshaped_tensor_grad, tensor_value.logical_shape());
+        tensor->add_grad(tensor_grad);
+    }
+
     if (bias && bias->get_requires_grad()) {
         // ttnn's reduction, with the same FP32 accumulation, takes a third of moreh_sum's time for 8192 x 768
         auto reshaped_bias_grad = ttnn_fixed::sum_ttnn(reshaped_grad, /* axis */ 0, /* keep_dim */ true);
         auto bias_grad = ttnn::reshape(reshaped_bias_grad, bias->get_value().logical_shape());
+        core::distributed::label_grad_like_parameter_shards(bias->get_value(), bias_grad);
         bias->add_grad(bias_grad);
-    }
-    if (tensor->get_requires_grad()) {
-        auto reshaped_tensor_grad =
-            ttnn_fixed::matmul(reshaped_grad, weight->get_value(), /* transpose_a */ false, /* transpose_b */ false);
-        tensor->add_grad(ttnn::reshape(reshaped_tensor_grad, tensor_value.logical_shape()));
-    }
-    if (weight->get_requires_grad()) {
-        auto reshaped_weight_grad =
-            ttnn_fixed::matmul(reshaped_grad, reshaped_tensor, /* transpose_a */ true, /* transpose_b */ false);
-        weight->add_grad(ttnn::reshape(reshaped_weight_grad, weight->get_value().logical_shape()));
     }
 }
 
@@ -94,7 +101,7 @@ autograd::TensorPtr linear_op(
     const autograd::TensorPtr& tensor, const autograd::TensorPtr& weight, const autograd::TensorPtr& bias) {
     auto out = autograd::create_tensor();
 
-    out->set_value(ttnn::linear(
+    auto value = ttnn::linear(
         tensor->get_value(),
         weight->get_value(),
         bias != nullptr ? std::optional<ttnn::Tensor>(bias->get_value()) : std::optional<ttnn::Tensor>(std::nullopt),
@@ -105,7 +112,13 @@ autograd::TensorPtr linear_op(
         /* program_config */ std::nullopt,
         /* activation */ std::nullopt,
         /* compute_kernel_config */ core::ComputeKernelConfig::matmul(),
-        /* core_grid */ ttnn_fixed::matmul_core_grid(tensor->get_value())));
+        /* core_grid */ ttnn_fixed::matmul_core_grid(tensor->get_value()));
+    // Works around https://github.com/tenstorrent/tt-metal/issues/64288: ttnn labels a matmul's output with its
+    // operands' shard dims copied as they are. A weight stored [out, in] and sharded by output rows is Shard(-2), so
+    // the output is labelled Shard(-2), the sequence, though each device holds a slice of its last dim. Remove this
+    // once ttnn labels matmul outputs itself.
+    core::distributed::relabel_output_shard_dim(weight->get_value(), -2, value, -1);
+    out->set_value(value);
 
     autograd::GradFunction grad = [weight, bias, tensor, out]() {
         auto tensor_shape = tensor->get_value().logical_shape();

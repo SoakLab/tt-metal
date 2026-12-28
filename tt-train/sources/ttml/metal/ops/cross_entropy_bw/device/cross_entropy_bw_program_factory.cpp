@@ -6,9 +6,12 @@
 
 #include <bit>
 #include <cstdint>
-#include <tt-metalium/buffer.hpp>
-#include <tt-metalium/tensor_accessor_args.hpp>
+#include <enchantum/enchantum.hpp>
+#include <optional>
+#include <tt-metalium/memory/buffer/buffer.hpp>
+#include <tt-metalium/workload/legacy/tensor_accessor_args.hpp>
 
+#include "cross_entropy_bw_device_operation.hpp"
 #include "cross_entropy_bw_device_operation_types.hpp"
 #include "metal/common/program_utils.hpp"
 
@@ -25,14 +28,16 @@ constexpr auto kWriterKernelPath =
 constexpr auto kComputeKernelPath =
     "tt-train/sources/ttml/metal/ops/cross_entropy_bw/device/kernels/compute/cross_entropy_bw_kernel.cpp";
 
+// Kernel handles are the push order into ProgramDescriptor::kernels: reader, writer, compute group 1, then compute
+// group 2 when it has cores.
+constexpr uint32_t kReaderKernelIdx = 0U;
+constexpr uint32_t kWriterKernelIdx = 1U;
+
 // reader runtime args
-constexpr uint32_t kInputBufferIdx = 0;
-constexpr uint32_t kTargetBufferIdx = 1U;
+constexpr uint32_t kInputAddrIdx = 0U;
+constexpr uint32_t kTargetAddrIdx = 1U;
 // writer runtime args
-constexpr uint32_t kOutputBufferIdx = 0;
-constexpr uint32_t kRowMaxBufferIdx = 4U;
-constexpr uint32_t kRowRecipSumBufferIdx = 5U;
-constexpr uint32_t kWriterGradScaleIdx = 3U;
+constexpr uint32_t kOutputAddrIdx = 0U;
 
 constexpr auto kInputCbIndex = tt::CBIndex::c_0;
 constexpr auto kTargetCbIndex = tt::CBIndex::c_1;
@@ -45,10 +50,6 @@ constexpr auto kExpSumBeforeReductionCbIndex = tt::CBIndex::c_7;
 constexpr auto KExpSumAfterReductionCbIndex = tt::CBIndex::c_8;
 constexpr auto kMatMulCbIndex = tt::CBIndex::c_9;
 constexpr auto kOutputCbIndex = tt::CBIndex::c_10;
-// With a grad scale: its tile for the compute kernel, for the writer, and 1 / sum * grad of the current row
-constexpr auto kGradScaleCbIndex = tt::CBIndex::c_11;
-constexpr auto kGradScaleWriterCbIndex = tt::CBIndex::c_12;
-constexpr auto kScaledRecipCbIndex = tt::CBIndex::c_13;
 
 constexpr uint32_t kNumTargetIndexesTiles = 2U;
 constexpr uint32_t kNumMaskTiles = 1U;
@@ -62,25 +63,12 @@ constexpr uint32_t kPageElementsNumber = 32U;
 
 const std::string kMaskWDefineKey = "DO_MASK_W";
 const std::string kEverythingFitsInL1DefineKey = "EVERYTHING_FITS_IN_L1";
-const std::string kUseRowStatsDefineKey = "USE_ROW_STATS";
-const std::string kScaleByGradDefineKey = "SCALE_BY_GRAD";
 
 }  // namespace
 
 namespace ttml::metal::ops::cross_entropy_bw::device {
 
-/**
- *   Helper struct to hold references to all kernels we create,
- *        used during runtime argument setup.
- */
-struct CrossEntropyBackwardKernels {
-    tt::tt_metal::KernelHandle reader;
-    tt::tt_metal::KernelHandle writer;
-    tt::tt_metal::KernelHandle compute_group_1;
-    tt::tt_metal::KernelHandle compute_group_2;
-};
-
-CrossEntropyBackwardProgramFactory::cached_program_t CrossEntropyBackwardProgramFactory::create(
+tt::tt_metal::ProgramDescriptor CrossEntropyBackwardProgramFactory::create_descriptor(
     const operation_attributes_t& operation_attributes,
     const tensor_args_t& tensor_args,
     tensor_return_value_t& output) {
@@ -92,7 +80,7 @@ CrossEntropyBackwardProgramFactory::cached_program_t CrossEntropyBackwardProgram
 
     auto* device = input.device();
 
-    tt::tt_metal::Program program{};
+    tt::tt_metal::ProgramDescriptor program;
 
     tt::DataFormat input_data_format = datatype_to_dataformat_converter(input.dtype());
     TT_FATAL(input_data_format == tt::DataFormat::Float16_b, "Input data format must be Float16_b");
@@ -109,8 +97,7 @@ CrossEntropyBackwardProgramFactory::cached_program_t CrossEntropyBackwardProgram
 
     uint32_t Wt = padded_tensor_shape[-1] / tt::constants::TILE_WIDTH;  // <- number of tiles in inner dimension
     uint32_t Ht = padded_tensor_shape[-2] / tt::constants::TILE_HEIGHT;
-    uint32_t NC = padded_tensor_shape[0] * padded_tensor_shape[1];
-    uint32_t total_rows_to_process = NC * Ht;
+    uint32_t total_rows_to_process = num_tile_rows(input);
 
     // get size of target indexes inner dimension
     uint32_t target_indexes_inner_dim_size = target.logical_shape()[-1] * target.element_size();
@@ -119,7 +106,6 @@ CrossEntropyBackwardProgramFactory::cached_program_t CrossEntropyBackwardProgram
 
     // get number of free cores
     auto compute_with_storage_grid_size = device->compute_with_storage_grid_size();
-    uint32_t num_cores_y = compute_with_storage_grid_size.y;
 
     // get the number of inner dimension
     uint32_t num_inner = input.logical_shape()[-1];  // (N, 1, C, H)
@@ -134,6 +120,7 @@ CrossEntropyBackwardProgramFactory::cached_program_t CrossEntropyBackwardProgram
 
     auto [num_cores, all_cores, core_group_1, core_group_2, num_rows_per_core_group_1, num_rows_per_core_group_2] =
         tt::tt_metal::split_work_to_cores(compute_with_storage_grid_size, total_rows_to_process);
+    const WorkSplit split = compute_tile_row_work_split(input);
 
     // -------------------------------------------------------------------------
     // 2) Create and configure circular buffers
@@ -159,9 +146,7 @@ CrossEntropyBackwardProgramFactory::cached_program_t CrossEntropyBackwardProgram
     const uint64_t required_L1_in_bytes =
         input_memory + masks_memory + scalers_memory + max_value_memory + exp_sum_memory + output_memory;
     // Is everything fits in L1
-    // With the statistics of the forward pass every row is read once, as it streams through.
-    const bool use_row_stats = tensor_args.row_max.has_value();
-    const bool everything_fits_in_l1 = !use_row_stats && required_L1_in_bytes <= available_L1_in_bytes;
+    const bool everything_fits_in_l1 = required_L1_in_bytes <= available_L1_in_bytes;
 
     const uint32_t num_input_tiles = (everything_fits_in_l1) ? Wt : twice_block_size;
     const uint32_t num_output_tiles = twice_block_size;
@@ -170,58 +155,54 @@ CrossEntropyBackwardProgramFactory::cached_program_t CrossEntropyBackwardProgram
     auto precise_data_format = tt::DataFormat::Float32;
     auto target_indexes_data_format = tt::DataFormat::UInt32;
 
-    [[maybe_unused]] auto cb_input = create_circular_buffer(
-        program, all_cores, kInputCbIndex, data_format, bfloat16_single_tile_size_bytes, num_input_tiles);
+    program.cbs.push_back(
+        make_cb_descriptor(all_cores, kInputCbIndex, data_format, bfloat16_single_tile_size_bytes, num_input_tiles));
 
-    [[maybe_unused]] auto cb_target = create_circular_buffer(
-        program, all_cores, kTargetCbIndex, target_indexes_data_format, uint32_read_page_size, kNumTargetIndexesTiles);
+    program.cbs.push_back(make_cb_descriptor(
+        all_cores, kTargetCbIndex, target_indexes_data_format, uint32_read_page_size, kNumTargetIndexesTiles));
 
-    [[maybe_unused]] auto cb_mask = create_circular_buffer(
-        program, all_cores, kMaskCbIndex, data_format, bfloat16_single_tile_size_bytes, kNumMaskTiles);
+    program.cbs.push_back(
+        make_cb_descriptor(all_cores, kMaskCbIndex, data_format, bfloat16_single_tile_size_bytes, kNumMaskTiles));
 
-    [[maybe_unused]] auto cb_max_mask = create_circular_buffer(
-        program, all_cores, kMaxMaskCbIndex, data_format, bfloat16_single_tile_size_bytes, kNumMaskTiles);
+    program.cbs.push_back(
+        make_cb_descriptor(all_cores, kMaxMaskCbIndex, data_format, bfloat16_single_tile_size_bytes, kNumMaskTiles));
 
-    [[maybe_unused]] auto cb_reduction_scaler = create_circular_buffer(
-        program, all_cores, KReductionScalerCbIndex, data_format, bfloat16_single_tile_size_bytes, kNumScalerTiles);
+    program.cbs.push_back(make_cb_descriptor(
+        all_cores, KReductionScalerCbIndex, data_format, bfloat16_single_tile_size_bytes, kNumScalerTiles));
 
-    [[maybe_unused]] auto cb_max_value_before_reduction = create_circular_buffer(
-        program,
+    program.cbs.push_back(make_cb_descriptor(
         all_cores,
         kMaxValueBeforeReductionCbIndex,
         data_format,
         bfloat16_single_tile_size_bytes,
-        kMaxValueBeforeReductionTiles);
+        kMaxValueBeforeReductionTiles));
 
-    [[maybe_unused]] auto cb_max_value_after_reduction = create_circular_buffer(
-        program,
+    program.cbs.push_back(make_cb_descriptor(
         all_cores,
         kMaxValueAfterReductionCbIndex,
         data_format,
         bfloat16_single_tile_size_bytes,
-        kNumMaxValueAfterReductionTiles);
+        kNumMaxValueAfterReductionTiles));
 
-    [[maybe_unused]] auto cb_exp_sum_before_reduction = create_circular_buffer(
-        program,
+    program.cbs.push_back(make_cb_descriptor(
         all_cores,
         kExpSumBeforeReductionCbIndex,
         precise_data_format,
         float32_single_tile_size_bytes,
-        kNumExpSumBeforeReductionTiles);
+        kNumExpSumBeforeReductionTiles));
 
-    [[maybe_unused]] auto cb_exp_sum_after_reduction = create_circular_buffer(
-        program,
+    program.cbs.push_back(make_cb_descriptor(
         all_cores,
         KExpSumAfterReductionCbIndex,
         precise_data_format,
         float32_single_tile_size_bytes,
-        kNumExpSumAfterReductionTiles);
+        kNumExpSumAfterReductionTiles));
 
-    [[maybe_unused]] auto cb_mat_mul_reduce = create_circular_buffer(
-        program, all_cores, kMatMulCbIndex, data_format, bfloat16_single_tile_size_bytes, kNumScalerTiles);
+    program.cbs.push_back(
+        make_cb_descriptor(all_cores, kMatMulCbIndex, data_format, bfloat16_single_tile_size_bytes, kNumScalerTiles));
 
-    [[maybe_unused]] auto cb_output = create_circular_buffer(
-        program, all_cores, kOutputCbIndex, data_format, bfloat16_single_tile_size_bytes, num_output_tiles);
+    program.cbs.push_back(
+        make_cb_descriptor(all_cores, kOutputCbIndex, data_format, bfloat16_single_tile_size_bytes, num_output_tiles));
 
     // -------------------------------------------------------------------------
     // 3) Create reader/writer kernels
@@ -256,19 +237,6 @@ CrossEntropyBackwardProgramFactory::cached_program_t CrossEntropyBackwardProgram
     if (everything_fits_in_l1) {
         defines[kEverythingFitsInL1DefineKey] = "1";
     }
-    if (use_row_stats) {
-        defines[kUseRowStatsDefineKey] = "1";
-    }
-    const bool scale_by_grad = tensor_args.grad_scale.has_value();
-    if (scale_by_grad) {
-        defines[kScaleByGradDefineKey] = "1";
-        create_circular_buffer(
-            program, all_cores, kGradScaleCbIndex, data_format, bfloat16_single_tile_size_bytes, kNumScalerTiles);
-        create_circular_buffer(
-            program, all_cores, kGradScaleWriterCbIndex, data_format, bfloat16_single_tile_size_bytes, kNumScalerTiles);
-        create_circular_buffer(
-            program, all_cores, kScaledRecipCbIndex, precise_data_format, float32_single_tile_size_bytes, 2U);
-    }
 
     // setup defines for reduce
     // Compute kernel does not compile without these defines
@@ -276,29 +244,20 @@ CrossEntropyBackwardProgramFactory::cached_program_t CrossEntropyBackwardProgram
     defines["REDUCE_OP"] = "PoolType::SUM";
     defines["REDUCE_DIM"] = "ReduceDim::REDUCE_ROW";
 
-    CrossEntropyBackwardKernels kernels;
     {
         std::vector<uint32_t> reader_compile_time_args{
             block_size, Wt, mask_w, target_indexes_inner_dim_size, Ht, uint32_read_page_size};
         tt::tt_metal::TensorAccessorArgs(input_buffer).append_to(reader_compile_time_args);
         tt::tt_metal::TensorAccessorArgs(target_buffer).append_to(reader_compile_time_args);
-        if (use_row_stats) {
-            tt::tt_metal::TensorAccessorArgs(tensor_args.row_max->buffer()).append_to(reader_compile_time_args);
-            tt::tt_metal::TensorAccessorArgs(tensor_args.row_recip_sum->buffer()).append_to(reader_compile_time_args);
-        }
-        if (scale_by_grad) {
-            tt::tt_metal::TensorAccessorArgs(tensor_args.grad_scale->buffer()).append_to(reader_compile_time_args);
-        }
-        kernels.reader = create_reader_kernel(program, all_cores, reader_compile_time_args, defines, kReaderKernelPath);
+        program.kernels.push_back(  // kReaderKernelIdx
+            make_reader_kernel_descriptor(all_cores, reader_compile_time_args, defines, kReaderKernelPath));
     }
 
     {
         std::vector<uint32_t> writer_compile_time_args{block_size, Wt, scaler_bits, mask_w};
         tt::tt_metal::TensorAccessorArgs(output_buffer).append_to(writer_compile_time_args);
-        if (scale_by_grad) {
-            tt::tt_metal::TensorAccessorArgs(tensor_args.grad_scale->buffer()).append_to(writer_compile_time_args);
-        }
-        kernels.writer = create_writer_kernel(program, all_cores, writer_compile_time_args, defines, kWriterKernelPath);
+        program.kernels.push_back(  // kWriterKernelIdx
+            make_writer_kernel_descriptor(all_cores, writer_compile_time_args, defines, kWriterKernelPath));
     }
 
     // -------------------------------------------------------------------------
@@ -312,116 +271,67 @@ CrossEntropyBackwardProgramFactory::cached_program_t CrossEntropyBackwardProgram
         Wt,                         // num_inner / TILE_W
         scaler_bits};
 
-    kernels.compute_group_1 = create_compute_kernel(
-        program, core_group_1, compute_group_1_args, defines, kComputeKernelPath, /*fp32_dest_acc_en=*/true);
+    program.kernels.push_back(make_compute_kernel_descriptor(
+        core_group_1, compute_group_1_args, defines, kComputeKernelPath, /*fp32_dest_acc_en=*/true));
 
     // Group 2 (if present) compile-time arguments
-    std::vector<uint32_t> compute_group_2_args = {
-        num_rows_per_core_group_2,  // per_core_block_cnt
-        block_size,                 // per_core_block_size
-        Wt,                         // num_inner / TILE_W
-        scaler_bits};
+    if (!core_group_2.ranges().empty()) {
+        std::vector<uint32_t> compute_group_2_args = {
+            num_rows_per_core_group_2,  // per_core_block_cnt
+            block_size,                 // per_core_block_size
+            Wt,                         // num_inner / TILE_W
+            scaler_bits};
 
-    kernels.compute_group_2 = create_compute_kernel(
-        program, core_group_2, compute_group_2_args, defines, kComputeKernelPath, /*fp32_dest_acc_en=*/true);
+        program.kernels.push_back(make_compute_kernel_descriptor(
+            core_group_2, compute_group_2_args, defines, kComputeKernelPath, /*fp32_dest_acc_en=*/true));
+    }
 
     // -------------------------------------------------------------------------
     // 5) Assign runtime args for each core
     // -------------------------------------------------------------------------
-
-    for_each_core_with_work(
-        num_cores,
-        num_cores_y,
-        core_group_1,
-        core_group_2,
-        num_rows_per_core_group_1,
-        num_rows_per_core_group_2,
-        [&](const CoreWork& work) {
-            const auto& [core, core_index, num_rows, start_row, in_group_1] = work;
-            std::vector<uint32_t> reader_args{input_buffer->address(), target_buffer->address(), num_rows, start_row};
-            if (use_row_stats) {
-                reader_args.push_back(tensor_args.row_max->buffer()->address());
-                reader_args.push_back(tensor_args.row_recip_sum->buffer()->address());
-            }
-            std::vector<uint32_t> writer_args{output_buffer->address(), num_rows, start_row};
-            if (scale_by_grad) {
-                reader_args.push_back(tensor_args.grad_scale->buffer()->address());
-                writer_args.push_back(tensor_args.grad_scale->buffer()->address());
-            }
-            SetRuntimeArgs(program, kernels.reader, core, reader_args);
-            SetRuntimeArgs(program, kernels.writer, core, writer_args);
-        });
+    // Slots as named at the top of the file; override_runtime_arguments() rewrites the addresses on every cache hit.
+    // num_rows/start_row follow from the hashed input shape.
+    auto& reader = program.kernels[kReaderKernelIdx];
+    auto& writer = program.kernels[kWriterKernelIdx];
+    for_each_core_with_work(split, [&](const CoreWork& work) {
+        const auto& [core, core_index, num_rows, start_row, in_group_1] = work;
+        reader.emplace_runtime_args(core, {input_buffer, target_buffer, num_rows, start_row});
+        writer.emplace_runtime_args(core, {output_buffer, num_rows, start_row});
+    });
 
     // -------------------------------------------------------------------------
-    // 6) Return the fully configured program & relevant shared variables
+    // 6) Return the fully configured program descriptor
     // -------------------------------------------------------------------------
 
-    return cached_program_t{
-        std::move(program),
-        {/* cross_entropy_bw_reader_kernel_id  = */ kernels.reader,
-         /* cross_entropy_bw_writer_kernel_id  = */ kernels.writer,
-         /* cross_entropy_bw_kernel_group_1_id = */ kernels.compute_group_1,
-         /* cross_entropy_bw_kernel_group_2_id = */ kernels.compute_group_2,
-         /* core_group_1              = */ core_group_1,
-         /* core_group_2              = */ core_group_2,
-         /* num_cores                 = */ num_cores,
-         /* num_cores_y               = */ num_cores_y}};
+    return program;
 }
 
 void CrossEntropyBackwardProgramFactory::override_runtime_arguments(
-    cached_program_t& cached_program,
-    const operation_attributes_t& operation_attributes,
+    tt::tt_metal::Program& program,
+    const operation_attributes_t& /*operation_attributes*/,
     const tensor_args_t& tensor_args,
-    tensor_return_value_t& tensor_return_value) {
-    auto& program = cached_program.program;
-    auto& shared_variables = cached_program.shared_variables;
-    auto& cross_entropy_bw_reader_kernel_id = shared_variables.reader_kernel_id;
-    auto& cross_entropy_bw_writer_kernel_id = shared_variables.writer_kernel_id;
-    auto& cross_entropy_bw_kernel_group_1_id = shared_variables.compute_kernel_group_1_id;
-    auto& cross_entropy_bw_kernel_group_2_id = shared_variables.compute_kernel_group_2_id;
-    auto& core_group_2 = shared_variables.core_group_2;
+    tensor_return_value_t& output,
+    const std::optional<ttnn::MeshCoordinate>& /*mesh_dispatch_coordinate*/) {
+    const WorkSplit split = compute_tile_row_work_split(tensor_args.input);
 
-    uint32_t num_cores = shared_variables.num_cores;
-    uint32_t num_cores_y = shared_variables.num_cores_y;
+    const uint32_t input_addr = tensor_args.input.buffer()->address();
+    const uint32_t target_addr = tensor_args.target.buffer()->address();
+    const uint32_t output_addr = output.buffer()->address();
 
-    auto* input_buffer = tensor_args.input.buffer();
-    auto* target_buffer = tensor_args.target.buffer();
-    auto* output_buffer = tensor_return_value.buffer();
+    auto& reader_runtime_args = tt::tt_metal::GetRuntimeArgs(program, kReaderKernelIdx);
+    auto& writer_runtime_args = tt::tt_metal::GetRuntimeArgs(program, kWriterKernelIdx);
+    for_each_core_with_work(split, [&](const CoreWork& work) {
+        const auto& core = work.core;
 
-    // Only address arguments need updating here; tile counts remain the same as in create().
-    auto& reader_runtime_args = GetRuntimeArgs(program, cross_entropy_bw_reader_kernel_id);
-    auto& writer_runtime_args = GetRuntimeArgs(program, cross_entropy_bw_writer_kernel_id);
-    auto& group_1_runtime_args = GetRuntimeArgs(program, cross_entropy_bw_kernel_group_1_id);
-    // we need to initialize it with something, but if group 2 is  empty it will be used in the loop
-    [[maybe_unused]] auto& group_2_runtime_args = core_group_2.ranges().empty()
-                                                      ? group_1_runtime_args
-                                                      : GetRuntimeArgs(program, cross_entropy_bw_kernel_group_2_id);
+        auto& reader_args = reader_runtime_args[core.x][core.y];
+        reader_args[kInputAddrIdx] = input_addr;
+        reader_args[kTargetAddrIdx] = target_addr;
 
-    for_each_core(num_cores, num_cores_y, [&](const tt::tt_metal::CoreCoord& core) {
-        // Update input buffers for the reader kernel
-        {
-            auto& runtime_args = reader_runtime_args[core.x][core.y];
-            runtime_args[kInputBufferIdx] = input_buffer->address();
-            runtime_args[kTargetBufferIdx] = target_buffer->address();
-            if (tensor_args.row_max.has_value()) {
-                runtime_args[kRowMaxBufferIdx] = tensor_args.row_max->buffer()->address();
-                runtime_args[kRowRecipSumBufferIdx] = tensor_args.row_recip_sum->buffer()->address();
-            }
-            if (tensor_args.grad_scale.has_value()) {
-                runtime_args[tensor_args.row_max.has_value() ? kRowRecipSumBufferIdx + 1U : kRowMaxBufferIdx] =
-                    tensor_args.grad_scale->buffer()->address();
-            }
-        }
-
-        // Update output buffers for the writer kernel
-        {
-            auto& runtime_args = writer_runtime_args[core.x][core.y];
-            runtime_args[kOutputBufferIdx] = output_buffer->address();
-            if (tensor_args.grad_scale.has_value()) {
-                runtime_args[kWriterGradScaleIdx] = tensor_args.grad_scale->buffer()->address();
-            }
-        }
+        auto& writer_args = writer_runtime_args[core.x][core.y];
+        writer_args[kOutputAddrIdx] = output_addr;
     });
 }
+
+TTML_ASSERT_DESCRIPTOR_OVERRIDE(CrossEntropyBackwardDeviceOperation, CrossEntropyBackwardProgramFactory);
 
 }  // namespace ttml::metal::ops::cross_entropy_bw::device

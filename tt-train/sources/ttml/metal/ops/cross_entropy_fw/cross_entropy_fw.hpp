@@ -16,9 +16,7 @@ namespace ttml::metal {
 // every position in the logical shape contributes to the loss.
 ttnn::Tensor cross_entropy_fw(
     const ttnn::Tensor& input,  // logits : model output (N, 1, H, W)
-    const ttnn::Tensor& target,  // target : ground truth (N, H)
-    // If given, (N, 1, H, 1) BFLOAT16 and FLOAT32: written with the statistics of every row, for cross_entropy_bw
-    const std::optional<ttnn::Tensor>& row_max = std::nullopt,
-    const std::optional<ttnn::Tensor>& row_recip_sum = std::nullopt);
+    const ttnn::Tensor& target  // target : ground truth (N, H)
+);
 
 }  // namespace ttml::metal
