@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 
 _PYTHON_STACK_FILE_PATTERN = re.compile(r'^\s*File "([^"]+)", line \d+, in ')
-_PATH_WITH_LINE_PATTERN = re.compile(r"^\s*([^:\n]+):(\d+)(?::\d+)?\s*$")
+_PATH_WITH_LINE_PATTERN = re.compile(r"^\s*((?:[A-Za-z]:)?[^:\n]+):(\d+)(?::\d+)?\s*$")
 
 # Shared by ``graph_report.create_database_schema`` when importing stack traces.
 CREATE_SOURCE_FILES_TABLE_SQL = """

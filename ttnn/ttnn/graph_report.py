@@ -29,7 +29,6 @@ populates the visualizer comparison tables.
 
 import contextlib
 import errno
-import fcntl
 import hashlib
 import json
 import math
@@ -47,6 +46,21 @@ from typing import Generator, NamedTuple, Optional, Union
 from urllib.parse import urlparse, urlunparse
 
 from loguru import logger
+
+if sys.platform == "win32":
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32.CreateFileW.restype = _kernel32.OpenProcess.restype = wintypes.HANDLE
+    _kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, *[wintypes.DWORD] * 2, wintypes.LPVOID]
+    _kernel32.CreateFileW.argtypes += [*[wintypes.DWORD] * 2, wintypes.HANDLE]
+    _kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    _kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+else:
+    import fcntl
 
 # Support both `import ttnn.graph_report` (package) and standalone
 # `import graph_report` from tests that put ttnn/ttnn on sys.path to skip
@@ -561,8 +575,14 @@ _YAML_FILES_METADATA_KEY = "yaml_files"
 _FLOCK_UNSUPPORTED_ERRNOS = frozenset({errno.ENOLCK, errno.ENOSYS, errno.EOPNOTSUPP, errno.ENOTSUP})
 
 
-def _flock(fd: int, operation: int) -> bool:
-    """``fcntl.flock(fd, operation)``; False, with no lock taken, where the filesystem doesn't support it."""
+def _flock(fd: int, wait: bool) -> bool:
+    """An exclusive ``fcntl.flock`` on ``fd``; False, with no lock taken, where the filesystem doesn't support it.
+
+    Windows has no such lock. There the pid in the importing name is enough, since it has no PID namespaces.
+    """
+    if sys.platform == "win32":
+        return False
+    operation = fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB
     try:
         fcntl.flock(fd, operation)
     except OSError as e:
@@ -585,6 +605,8 @@ def _take_group_and_mode(fd: int, target: os.stat_result) -> None:
     Where the group can't be taken (this user isn't in it), the group and other bits are cleared instead: the same bits
     under this user's group could let a different set of users read the file.
     """
+    if sys.platform == "win32":  # A new file takes the permissions of its directory.
+        return
     mode = (target.st_mode & 0o777) | stat.S_IRUSR | stat.S_IWUSR
     if os.fstat(fd).st_gid != target.st_gid:
         try:
@@ -592,6 +614,19 @@ def _take_group_and_mode(fd: int, target: os.stat_result) -> None:
         except OSError:
             mode &= ~(stat.S_IRWXG | stat.S_IRWXO)
     os.fchmod(fd, mode)
+
+
+def _open_exclusively(path: Path, mode: int) -> int:
+    """Create ``path`` for writing and return its descriptor; raises FileExistsError if something is at that name."""
+    if sys.platform != "win32":
+        return os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode)
+    # Unlike os.open, share the right to delete, so that the file can be moved while the descriptor is open.
+    generic_write, share_all, create_new, attribute_normal = 0x40000000, 0x7, 1, 0x80
+    handle = _kernel32.CreateFileW(str(path), generic_write, share_all, None, create_new, attribute_normal, None)
+    if handle == wintypes.HANDLE(-1).value:
+        error = ctypes.get_last_error()
+        raise OSError(None, ctypes.FormatError(error), str(path), error)
+    return msvcrt.open_osfhandle(handle, os.O_WRONLY)
 
 
 def _create_importing_file(path: Path) -> _ImportingFile:
@@ -613,11 +648,11 @@ def _create_importing_file(path: Path) -> _ImportingFile:
     while True:
         candidate = _importing_name(path, socket.gethostname(), os.getpid(), secrets.token_hex(4))
         try:
-            fd = os.open(candidate, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666 if target is None else 0o600)
+            fd = _open_exclusively(candidate, 0o666 if target is None else 0o600)
         except FileExistsError:
             continue
         try:
-            _flock(fd, fcntl.LOCK_EX)
+            _flock(fd, wait=True)
             # Another import took it for an orphan and removed it before the lock was taken.
             removed = os.fstat(fd).st_nlink == 0
             if not removed and target is not None:
@@ -652,6 +687,17 @@ def _connect_without_sqlite_locking(path: Path) -> sqlite3.Connection:
 
 def _pid_is_alive(pid: int) -> bool:
     """Whether a process with ``pid`` exists in this process's PID namespace; a pid no process can have is not alive."""
+    if sys.platform == "win32":  # os.kill(pid, 0) would send Ctrl+C there.
+        synchronize, access_denied, wait_timeout = 0x00100000, 5, 0x102
+        if not 0 < pid < 2**32:
+            return False
+        process = _kernel32.OpenProcess(synchronize, False, pid)
+        if not process:
+            return ctypes.get_last_error() == access_denied
+        try:
+            return _kernel32.WaitForSingleObject(process, 0) == wait_timeout
+        finally:
+            _kernel32.CloseHandle(process)
     try:
         os.kill(pid, 0)
     except (ProcessLookupError, OverflowError, ValueError):
@@ -677,6 +723,10 @@ def _remove_orphaned_importing_files(directory: Path) -> None:
         match = _IMPORTING_FILE_RE.match(path.name)
         if match is None or match["host"] != host or _pid_is_alive(int(match["pid"])):
             continue
+        if sys.platform == "win32":
+            with contextlib.suppress(OSError):
+                path.unlink(missing_ok=True)
+            continue
         try:
             fd = os.open(path.with_name(match["importing"]), os.O_RDONLY | os.O_NOFOLLOW)
         except FileNotFoundError:  # A journal whose database is gone.
@@ -685,7 +735,7 @@ def _remove_orphaned_importing_files(directory: Path) -> None:
         except OSError:  # A link, or a file this user can't open: not this importer's to remove.
             continue
         try:
-            _flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _flock(fd, wait=False)
             path.unlink(missing_ok=True)
         except OSError:  # BlockingIOError: still locked, so its import is alive.
             continue
