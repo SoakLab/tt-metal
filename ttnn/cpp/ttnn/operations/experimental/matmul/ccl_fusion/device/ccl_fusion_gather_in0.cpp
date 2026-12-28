@@ -446,11 +446,11 @@ void create_program_gather_in0_descriptor(
 
         num_blocks,  // num_blocks
 
-        out_subblock_h,          // out_subblock_h
-        out_subblock_w,          // out_subblock_w
-        out_subblock_num_tiles,  // out_subblock_num_tiles
-        batch,                   // batch
-        out_block_tiles,         // out_block_num_tiles
+        out_subblock_h,                // out_subblock_h
+        out_subblock_w,                // out_subblock_w
+        out_subblock_num_tiles,        // out_subblock_num_tiles
+        static_cast<uint32_t>(batch),  // batch
+        out_block_tiles,               // out_block_num_tiles
 
         untilize_out,             // untilize_out
         in1_is_dram_interleaved,  // in1_is_dram_interleaved
@@ -731,9 +731,9 @@ void create_program_gather_in0_descriptor(
 
         std::vector<uint32_t> mm_in0_args = {
             (std::uint32_t)core_type,
-            i,                // ring_index
-            next_core_noc.x,  // next_core_noc_x
-            next_core_noc.y,  // next_core_noc_y
+            i,                                       // ring_index
+            static_cast<uint32_t>(next_core_noc.x),  // next_core_noc_x
+            static_cast<uint32_t>(next_core_noc.y),  // next_core_noc_y
             noc,
             (std::uint32_t)false,  // end_of_hop
         };
@@ -843,9 +843,9 @@ void create_program_gather_in0_descriptor(
 
         std::vector<uint32_t> mm_in0_args = {
             (std::uint32_t)core_type,
-            0,                // ring_index
-            next_core_noc.x,  // next_core_noc_x
-            next_core_noc.y,  // next_core_noc_y
+            0,                                       // ring_index
+            static_cast<uint32_t>(next_core_noc.x),  // next_core_noc_x
+            static_cast<uint32_t>(next_core_noc.y),  // next_core_noc_y
             noc,
             (std::uint32_t)end_of_hop,  // end_of_hop
         };

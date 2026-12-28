@@ -228,7 +228,7 @@ SoftmaxDeviceOperation::SoftmaxShardedProgramFactoryAttentionOptimized::create_p
     dfbs.push_back(DataflowBufferSpec{
         .unique_id = EXPS,
         .entry_size = im_tile_size,
-        .num_entries = program_config.block_w * rows_per_pass,
+        .num_entries = static_cast<uint32_t>(program_config.block_w * rows_per_pass),
         .data_format_metadata = im_cb_data_format});
     dfbs.push_back(DataflowBufferSpec{
         .unique_id = RECIP_SUM_EXPS,
@@ -252,7 +252,7 @@ SoftmaxDeviceOperation::SoftmaxShardedProgramFactoryAttentionOptimized::create_p
         dfbs.push_back(DataflowBufferSpec{
             .unique_id = X,
             .entry_size = im_tile_size,
-            .num_entries = rows_per_pass > 1 ? rows_per_pass : program_config.block_w,
+            .num_entries = static_cast<uint32_t>(rows_per_pass > 1 ? rows_per_pass : program_config.block_w),
             .data_format_metadata = im_cb_data_format});
     }
 

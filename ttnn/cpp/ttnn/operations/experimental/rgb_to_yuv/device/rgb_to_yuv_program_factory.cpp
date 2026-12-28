@@ -248,7 +248,7 @@ RgbToYuvProgramFactory::cached_program_t RgbToYuvProgramFactory::create(
     for (const auto& core : cores_vec) {
         uint32_t units = core_group_1.contains(core) ? units_per_core_g1 : units_per_core_g2;
 
-        std::vector<uint32_t> reader_rt = {src_tensor.address()};
+        std::vector<uint32_t> reader_rt = {static_cast<uint32_t>(src_tensor.address())};
         reader_rt.insert(reader_rt.end(), coeffs.begin(), coeffs.end());
         reader_rt.push_back(unit_idx);
         reader_rt.push_back(units);
@@ -257,7 +257,14 @@ RgbToYuvProgramFactory::cached_program_t RgbToYuvProgramFactory::create(
         SetRuntimeArgs(program, compute_id, core, {units});
 
         SetRuntimeArgs(
-            program, writer_id, core, {y_tensor.address(), u_tensor.address(), v_tensor.address(), unit_idx, units});
+            program,
+            writer_id,
+            core,
+            {static_cast<uint32_t>(y_tensor.address()),
+             static_cast<uint32_t>(u_tensor.address()),
+             static_cast<uint32_t>(v_tensor.address()),
+             unit_idx,
+             units});
 
         unit_idx += units;
     }

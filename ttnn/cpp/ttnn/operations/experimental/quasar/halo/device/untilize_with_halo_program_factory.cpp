@@ -328,13 +328,15 @@ ttnn::device_operation::ProgramArtifacts UntilizeWithHaloProgramFactory::create_
     Group<ScratchpadSpec> scratchpads;
     if (config_tensors_in_dram) {
         const auto page_size = [](const MeshTensor& t) { return t.tensor_spec().compute_page_size_bytes(); };
-        scratchpads.push_back(
-            ScratchpadSpec{.unique_id = GATHER_SCRATCH0, .size_per_node = page_size(gather_config0_t)});
-        scratchpads.push_back(
-            ScratchpadSpec{.unique_id = GATHER_SCRATCH1, .size_per_node = page_size(gather_config1_t)});
+        scratchpads.push_back(ScratchpadSpec{
+            .unique_id = GATHER_SCRATCH0, .size_per_node = static_cast<uint32_t>(page_size(gather_config0_t))});
+        scratchpads.push_back(ScratchpadSpec{
+            .unique_id = GATHER_SCRATCH1, .size_per_node = static_cast<uint32_t>(page_size(gather_config1_t))});
         if (enable_padding) {
-            scratchpads.push_back(ScratchpadSpec{.unique_id = PAD_SCRATCH0, .size_per_node = page_size(pad_config0_t)});
-            scratchpads.push_back(ScratchpadSpec{.unique_id = PAD_SCRATCH1, .size_per_node = page_size(pad_config1_t)});
+            scratchpads.push_back(ScratchpadSpec{
+                .unique_id = PAD_SCRATCH0, .size_per_node = static_cast<uint32_t>(page_size(pad_config0_t))});
+            scratchpads.push_back(ScratchpadSpec{
+                .unique_id = PAD_SCRATCH1, .size_per_node = static_cast<uint32_t>(page_size(pad_config1_t))});
         }
     }
 

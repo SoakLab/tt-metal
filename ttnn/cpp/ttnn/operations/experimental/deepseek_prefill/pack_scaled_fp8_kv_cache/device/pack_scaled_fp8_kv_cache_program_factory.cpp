@@ -60,10 +60,10 @@ PackScaledFp8KvCacheProgramFactory::cached_program_t PackScaledFp8KvCacheProgram
             program,
             kernel_id,
             core,
-            {latent_tensor.address(),
-             scale_tensor.address(),
-             rope_tensor.address(),
-             output_tensor.address(),
+            {static_cast<uint32_t>(latent_tensor.address()),
+             static_cast<uint32_t>(scale_tensor.address()),
+             static_cast<uint32_t>(rope_tensor.address()),
+             static_cast<uint32_t>(output_tensor.address()),
              start_row,
              core_rows});
         start_row += core_rows;

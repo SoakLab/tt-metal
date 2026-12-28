@@ -97,7 +97,7 @@ AxisCCLConfig get_axis_ccl(const std::optional<uint32_t>& cluster_axis) {
     auto& ctx = ttml::autograd::ctx();
     return {
         ctx.get_ccl_resources(cluster_axis),
-        ttnn::operations::ccl::common::get_num_links(ctx.get_device(), cluster_axis),
+        static_cast<uint32_t>(ttnn::operations::ccl::common::get_num_links(ctx.get_device(), cluster_axis)),
         get_topology(cluster_axis)};
 }
 

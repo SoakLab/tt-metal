@@ -375,7 +375,7 @@ tt::tt_metal::CBDescriptor cb_descriptor(
         .total_size = pages * page_size,
         .core_ranges = cores,
         .format_descriptors = {{tt::tt_metal::CBFormatDescriptor{
-            .buffer_index = index, .data_format = format, .page_size = page_size}}},
+            .buffer_index = static_cast<uint8_t>(index), .data_format = format, .page_size = page_size}}},
     };
 }
 

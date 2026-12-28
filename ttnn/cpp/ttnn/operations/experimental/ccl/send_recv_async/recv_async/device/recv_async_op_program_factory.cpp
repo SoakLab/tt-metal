@@ -197,7 +197,7 @@ tt::tt_metal::ProgramDescriptor RecvAsyncProgramFactory::create_descriptor(
             .format_descriptors = {{CBFormatDescriptor{
                 .buffer_index = scratch_buffer_cb_index,
                 .data_format = data_format,
-                .page_size = socket_aligned_page_size,
+                .page_size = static_cast<uint32_t>(socket_aligned_page_size),
             }}},
         });
     }

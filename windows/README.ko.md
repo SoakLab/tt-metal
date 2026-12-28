@@ -129,7 +129,7 @@ python ttnn_hello.py
 | `ttml` | [TT-Train](#tt-train). 학습할 때만 필요합니다 |
 | `ttnn-sfpi` | 카드용 컴파일러. [GNU GPL](sfpi/PACKAGE.md)을 따르는 별도의 프로그램입니다. `ttnn`이 필요한 버전을 정확히 지정하고, pip이 함께 설치합니다 |
 
-파이썬 환경의 폴더는 짧게 하세요. `site-packages`까지 90자 이하여야 합니다.
+파이썬 환경의 폴더는 짧게 하세요. `site-packages`까지 88자 이하여야 합니다.
 
 ### 소스 폴더에서 바로 쓰기
 

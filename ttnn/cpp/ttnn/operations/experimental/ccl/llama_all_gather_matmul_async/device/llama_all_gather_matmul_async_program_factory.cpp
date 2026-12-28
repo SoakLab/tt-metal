@@ -390,14 +390,14 @@ tt::tt_metal::ProgramDescriptor build_program_descriptor(
             0u,                            // output tensor_address0: buffer binding on the intermediate tensor (slot 1)
             input_tensor_shard_num_pages,  // num_tiles_per_core
             worker_num_tiles_to_read,      // num_tiles_to_read
-            input_first_core_tile_start_offset,         // first_core_tile_start_offset
-            intermediate_first_core_tile_start_offset,  // intermediate_first_core_tile_start_offset
+            input_first_core_tile_start_offset,                  // first_core_tile_start_offset
+            intermediate_first_core_tile_start_offset,           // intermediate_first_core_tile_start_offset
             static_cast<uint32_t>(input_tensor_cores_x.size()),  // num_cores it reads from
-            ring_index,                                 // ring_index
+            ring_index,                                          // ring_index
             static_cast<uint32_t>(
-                args.semaphore.address()),  // smuggled-rta-ok: re-applied in override_runtime_arguments()
-            drain_sync_core.x,              // out_ready_sem_noc0_x
-            drain_sync_core.y,              // out_ready_sem_noc0_y
+                args.semaphore.address()),             // smuggled-rta-ok: re-applied in override_runtime_arguments()
+            static_cast<uint32_t>(drain_sync_core.x),  // out_ready_sem_noc0_x
+            static_cast<uint32_t>(drain_sync_core.y),  // out_ready_sem_noc0_y
         };
         reader_rt_args.insert(reader_rt_args.end(), input_tensor_cores_x.begin(), input_tensor_cores_x.end());
         reader_rt_args.insert(reader_rt_args.end(), input_tensor_cores_y.begin(), input_tensor_cores_y.end());

@@ -96,7 +96,7 @@ ttnn::device_operation::ProgramArtifacts CopyDeviceOperation::DefaultTilized::cr
     const auto aligned_input_page_size = input.mesh_buffer().aligned_page_size();
     m2::DataflowBufferSpec in_dfb{
         .unique_id = IN,
-        .entry_size = aligned_input_page_size,
+        .entry_size = static_cast<uint32_t>(aligned_input_page_size),
         .num_entries = 2,
         .data_format_metadata = input_data_format,
     };
@@ -107,7 +107,7 @@ ttnn::device_operation::ProgramArtifacts CopyDeviceOperation::DefaultTilized::cr
     const auto aligned_output_page_size = output.mesh_buffer().aligned_page_size();
     m2::DataflowBufferSpec out_dfb{
         .unique_id = OUT,
-        .entry_size = aligned_output_page_size,
+        .entry_size = static_cast<uint32_t>(aligned_output_page_size),
         .num_entries = 2,
         .data_format_metadata = output_data_format,
     };

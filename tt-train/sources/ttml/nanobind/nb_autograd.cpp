@@ -32,7 +32,7 @@
 namespace {
 // Whether a NumPy array is the causal attention mask [1, 1, T, T] of ones on and below the diagonal and zeros above
 template <typename T>
-bool is_causal_mask(const nb::ndarray<nb::numpy>& a) {
+bool is_causal_mask(const nb::ndarray<nb::numpy, nb::ro>& a) {
     const auto* data = static_cast<const T*>(a.data());  // strides count elements
     const int64_t rows = a.shape(2);
     for (int64_t i = 0; i < rows; ++i) {
@@ -45,7 +45,7 @@ bool is_causal_mask(const nb::ndarray<nb::numpy>& a) {
     return true;
 }
 
-bool is_causal_mask(const nb::ndarray<nb::numpy>& a) {
+bool is_causal_mask(const nb::ndarray<nb::numpy, nb::ro>& a) {
     if (a.ndim() != 4 || a.shape(0) != 1 || a.shape(1) != 1 || a.shape(2) != a.shape(3)) {
         return false;
     }

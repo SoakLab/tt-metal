@@ -827,19 +827,19 @@ void strided_all_gather_async_minimal_default_helper(
                 KernelDescriptor::RTArgList writer_rt_args;
                 writer_rt_args.push_back(output_buffer);  // output_tensor_address
                 std::vector<uint32_t> writer_rt_args_tail = {
-                    input_tensor_Wt,              // width in tiles of the input shard
-                    input_tensor_Ht,              // height in tiles of the input shard
-                    output_tensor_Wt,             // width in tiles of entire output
-                    output_tensor_Ht,             // height in tiles of entire output
-                    batch_head_size,              // product of the first two dims
-                    global_worker_id,             //
-                    tiles_per_core,               //
-                    virtual_core.x,               // out_ready_sem_noc0_x
-                    virtual_core.y,               // out_ready_sem_noc0_y
-                    ring_size,                    // ring_size
-                    out_ready_semaphore_address,  // out_ready_semaphore_forward
-                    opposite_core_coord.x,
-                    opposite_core_coord.y,
+                    input_tensor_Wt,                        // width in tiles of the input shard
+                    input_tensor_Ht,                        // height in tiles of the input shard
+                    output_tensor_Wt,                       // width in tiles of entire output
+                    output_tensor_Ht,                       // height in tiles of entire output
+                    batch_head_size,                        // product of the first two dims
+                    global_worker_id,                       //
+                    tiles_per_core,                         //
+                    static_cast<uint32_t>(virtual_core.x),  // out_ready_sem_noc0_x
+                    static_cast<uint32_t>(virtual_core.y),  // out_ready_sem_noc0_y
+                    ring_size,                              // ring_size
+                    out_ready_semaphore_address,            // out_ready_semaphore_forward
+                    static_cast<uint32_t>(opposite_core_coord.x),
+                    static_cast<uint32_t>(opposite_core_coord.y),
                     mm_block_wt_val,
                     mm_block_ht_val,
                     mm_cores_y_val,

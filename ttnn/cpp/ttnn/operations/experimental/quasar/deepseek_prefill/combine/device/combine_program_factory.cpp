@@ -516,7 +516,8 @@ tt::tt_metal::ProgramDescriptor build_program_for_coord(
     // c_5: packet header CB for fabric sends (writer-only)
     if (num_links > 0) {
         constexpr uint32_t num_packet_headers = 2;
-        auto packet_header_size_bytes = tt::tt_fabric::get_tt_fabric_packet_header_size_bytes();
+        const auto packet_header_size_bytes =
+            static_cast<uint32_t>(tt::tt_fabric::get_tt_fabric_packet_header_size_bytes());
         uint32_t packet_header_cb_size = num_packet_headers * packet_header_size_bytes;
 
         desc.cbs.push_back(tt::tt_metal::CBDescriptor{
@@ -1269,11 +1270,11 @@ tt::tt_metal::ProgramDescriptor build_program_for_coord(
         // std::vector — then promote to the RTArgList builder (replacing the
         // buffer-address slots with Buffer* entries) before emplace.
         std::vector<uint32_t> writer_runtime_args_raw = {
-            dispatched_buffer.mesh_buffer().address(),
-            dispatched_metadata.mesh_buffer().address(),
-            expert_token_counts.mesh_buffer().address(),
-            expert_region_offsets.mesh_buffer().address(),
-            output_tensor.mesh_buffer().address(),
+            static_cast<uint32_t>(dispatched_buffer.mesh_buffer().address()),
+            static_cast<uint32_t>(dispatched_metadata.mesh_buffer().address()),
+            static_cast<uint32_t>(expert_token_counts.mesh_buffer().address()),
+            static_cast<uint32_t>(expert_region_offsets.mesh_buffer().address()),
+            static_cast<uint32_t>(output_tensor.mesh_buffer().address()),
             output_init_complete_semaphore_id,
             (uint32_t)init_semaphore.address(),
             (uint32_t)exit_semaphore.address(),

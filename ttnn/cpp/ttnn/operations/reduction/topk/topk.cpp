@@ -760,7 +760,8 @@ std::vector<Tensor> topk(
     // device op actually sees, so it is padded in lockstep.
     auto padded_indices_tensor = indices_tensor;
     if (host_pad) {
-        ttsl::SmallVector<std::array<uint32_t, 2>> padding = {{0, 0}, {0, 0}, {0, 0}, {0, pad_amount}};
+        ttsl::SmallVector<std::array<uint32_t, 2>> padding = {
+            {0, 0}, {0, 0}, {0, 0}, {0, static_cast<uint32_t>(pad_amount)}};
 
         // Use multicore padding for BFLOAT16 tensors not in L1 memory for better performance
         const bool pad_multicore = transformed_tensor.dtype() == DataType::BFLOAT16 &&

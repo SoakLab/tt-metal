@@ -133,7 +133,7 @@ python ttnn_hello.py
 | `ttml` | [TT-Train](#tt-train). Only needed for training |
 | `ttnn-sfpi` | the compiler for the card, a program of its own [under the GNU GPL](sfpi/PACKAGE.md). `ttnn` asks for exactly the version it needs, and pip installs it along |
 
-Keep the folder of the environment short, at most 90 characters up to and with `site-packages`.
+Keep the folder of the environment short, at most 88 characters up to and with `site-packages`.
 
 ### Run from the source folder
 

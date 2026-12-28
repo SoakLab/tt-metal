@@ -300,19 +300,19 @@ tt::tt_metal::ProgramDescriptor MoeGroupProgramFactory::create_descriptor(
         // Globally-constant values previously passed as RT args — moved to CT
         // so every worker's kernel binary has them baked in and the per-core
         // RT-arg list shrinks.
-        lead_virt.x,                     // 12
-        lead_virt.y,                     // 13
-        kScanPhase1SemId,                // 14
-        kScanPhase2SemId,                // 15
-        kScanPhase3SemId,                // 16
-        kPlanReadySemId,                 // 17
-        shared_tables_offset,            // 18
-        mcast_sx,                        // 19
-        mcast_sy,                        // 20
-        mcast_ex,                        // 21
-        mcast_ey,                        // 22
-        mcast_num_dests_including_self,  // 23
-        kCbCtrl};                        // 24
+        static_cast<uint32_t>(lead_virt.x),  // 12
+        static_cast<uint32_t>(lead_virt.y),  // 13
+        kScanPhase1SemId,                    // 14
+        kScanPhase2SemId,                    // 15
+        kScanPhase3SemId,                    // 16
+        kPlanReadySemId,                     // 17
+        shared_tables_offset,                // 18
+        mcast_sx,                            // 19
+        mcast_sy,                            // 20
+        mcast_ex,                            // 21
+        mcast_ey,                            // 22
+        mcast_num_dests_including_self,      // 23
+        kCbCtrl};                            // 24
     tt::tt_metal::TensorAccessorArgs(plan_tensor).append_to(combined_ct_args);
     tt::tt_metal::TensorAccessorArgs(dispatched_tensor).append_to(combined_ct_args);
     tt::tt_metal::TensorAccessorArgs(metadata_tensor).append_to(combined_ct_args);

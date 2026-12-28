@@ -1375,7 +1375,7 @@ Gemma4SlidingRingSDPAResult gemma4_sliding_ring_sdpa(
     auto all_gather_operation_attributes = ttnn::experimental::prim::RingAttentionAllGatherAsyncParams{
         gather_dim,
         num_links,
-        num_devices,
+        static_cast<uint32_t>(num_devices),
         persistent_output_buffer_k.memory_config(),
         topology,
         multi_device_global_semaphore,

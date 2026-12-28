@@ -967,7 +967,8 @@ void ring_attention_all_gather_async_multi_core_with_workers_helper(
 
     // Set aside a buffer we can use for storing packet headers in (particularly for atomic incs)
     const auto reserved_packet_header_forward_CB_index = tt::CB::c_in1;
-    const auto packet_header_size_bytes = tt::tt_fabric::get_tt_fabric_packet_header_size_bytes();
+    const auto packet_header_size_bytes =
+        static_cast<uint32_t>(tt::tt_fabric::get_tt_fabric_packet_header_size_bytes());
     desc.cbs.push_back(CBDescriptor{
         .total_size = kPacketHeaderSlots * packet_header_size_bytes * kDoubleBufferingFactor,
         .core_ranges = sender_forward_core_ranges,
@@ -1039,8 +1040,8 @@ void ring_attention_all_gather_async_multi_core_with_workers_helper(
             cb_index,                                           // kCbOutputId
             num_pages_per_packet,                               // kPacketSizeInPages
             op_config.get_page_size(),                          // kInputTensorPageSize
-            num_targets_forward,                                // kNumTargetsForwardDirection
-            num_targets_backward,                               // kNumTargetsBackwardDirection
+            static_cast<uint32_t>(num_targets_forward),         // kNumTargetsForwardDirection
+            static_cast<uint32_t>(num_targets_backward),        // kNumTargetsBackwardDirection
             static_cast<uint32_t>(topology),                    // kTopology
             kContiguousPagesAdvanced,                           // kContigPagesAdvanced
             num_inputs,                                         // kNumInputs
@@ -1095,8 +1096,8 @@ void ring_attention_all_gather_async_multi_core_with_workers_helper(
             cb_index,                                           // kCbOutputId
             num_pages_per_packet,                               // kPacketSizeInPages
             op_config.get_page_size(),                          // kOutputPageSize
-            num_targets_forward,                                // kNumTargetsForwardDirection
-            num_targets_backward,                               // kNumTargetsBackwardDirection
+            static_cast<uint32_t>(num_targets_forward),         // kNumTargetsForwardDirection
+            static_cast<uint32_t>(num_targets_backward),        // kNumTargetsBackwardDirection
             static_cast<uint32_t>(fuse_op),                     // kFuseOp
             static_cast<uint32_t>(topology),                    // kTopology
             num_inputs,                                         // kNumInputs

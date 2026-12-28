@@ -8,6 +8,7 @@
 #include <algorithm>
 
 #include <tt_stl/assert.hpp>
+#include <tt_stl/overflow.hpp>
 #include <tt-metalium/utils/math.hpp>
 #include "tt_stl/small_vector.hpp"
 #include "ttnn/types.hpp"
@@ -35,7 +36,7 @@ tt::tt_metal::Shape infer_dims_for_reshape(const ttnn::Tensor& tensor, ttsl::Spa
             if (shape[index] == 0) {
                 has_zero = true;
             }
-            if (!volume_overflows && __builtin_mul_overflow(new_volume, shape[index], &new_volume)) {
+            if (!volume_overflows && ttsl::mul_overflow(new_volume, shape[index], new_volume)) {
                 volume_overflows = true;
             }
         }

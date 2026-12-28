@@ -224,24 +224,24 @@ tt::tt_metal::ProgramDescriptor MoeUngroupProgramFactory::create_descriptor(
     // Reader CT args
     // -------------------------------------------------------------------------
     std::vector<uint32_t> reader_ct_args = {
-        h,                          // 0
-        num_chunks,                 // 1
-        tiles_per_chunk,            // 2
-        e_local,                    // 3
-        num_total_cores,            // 4
-        lead_virt.x,                // 5
-        lead_virt.y,                // 6
-        kUpSemId,                   // 7
-        kDownSemId,                 // 8
-        kBriscDoneSemId,            // 9
-        kBriscReleaseSemId,         // 10
-        mcast_sx,                   // 11
-        mcast_sy,                   // 12
-        mcast_ex,                   // 13
-        mcast_ey,                   // 14
-        mcast_num_dests_incl_self,  // 15
-        kCbCtrl,                    // 16
-        Wt,                         // 17
+        h,                                   // 0
+        num_chunks,                          // 1
+        tiles_per_chunk,                     // 2
+        e_local,                             // 3
+        num_total_cores,                     // 4
+        static_cast<uint32_t>(lead_virt.x),  // 5
+        static_cast<uint32_t>(lead_virt.y),  // 6
+        kUpSemId,                            // 7
+        kDownSemId,                          // 8
+        kBriscDoneSemId,                     // 9
+        kBriscReleaseSemId,                  // 10
+        mcast_sx,                            // 11
+        mcast_sy,                            // 12
+        mcast_ex,                            // 13
+        mcast_ey,                            // 14
+        mcast_num_dests_incl_self,           // 15
+        kCbCtrl,                             // 16
+        Wt,                                  // 17
     };
     tt::tt_metal::TensorAccessorArgs(expert_out_tensor).append_to(reader_ct_args);
     tt::tt_metal::TensorAccessorArgs(offsets_tensor).append_to(reader_ct_args);

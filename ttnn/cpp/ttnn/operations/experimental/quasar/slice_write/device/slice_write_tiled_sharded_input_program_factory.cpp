@@ -116,7 +116,7 @@ SliceWriteRuntimeArgs get_slice_write_runtime_args_tiled_sharded_input(
 
     log_debug(tt::LogOp, "Output Buffer address: {}", output_buffer->address());
     std::vector<uint32_t> common_writer_kernel_args = {
-        output_buffer->address(),
+        static_cast<uint32_t>(output_buffer->address()),
         input_single_tile_size,
         input_single_tile_size,
         input_single_tile_size,

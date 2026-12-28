@@ -1311,7 +1311,7 @@ class TestConfig:
             self.test_source_path = test_name
             self.test_name = TestConfig._safe_artefact_key(test_name)
         else:
-            test_name = Path(test_name).as_posix()  # Windows: / instead of \
+            test_name = test_name.replace(os.sep, "/")  # Windows: / instead of \
             self.test_source_path = test_name
             self.test_name = test_name
         self.templates = templates

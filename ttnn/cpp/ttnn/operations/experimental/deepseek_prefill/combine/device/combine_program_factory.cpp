@@ -1267,11 +1267,11 @@ tt::tt_metal::ProgramDescriptor build_program_for_coord(
         // std::vector — then promote to the RTArgList builder (replacing the
         // buffer-address slots with Buffer* entries) before emplace.
         std::vector<uint32_t> writer_runtime_args_raw = {
-            dispatched_buffer.mesh_buffer().address(),
-            dispatched_metadata.mesh_buffer().address(),
-            expert_token_counts.mesh_buffer().address(),
-            expert_region_offsets.mesh_buffer().address(),
-            output_tensor.mesh_buffer().address(),
+            static_cast<uint32_t>(dispatched_buffer.mesh_buffer().address()),
+            static_cast<uint32_t>(dispatched_metadata.mesh_buffer().address()),
+            static_cast<uint32_t>(expert_token_counts.mesh_buffer().address()),
+            static_cast<uint32_t>(expert_region_offsets.mesh_buffer().address()),
+            static_cast<uint32_t>(output_tensor.mesh_buffer().address()),
             output_init_complete_semaphore_id,
             (uint32_t)init_semaphore.address(),
             (uint32_t)exit_semaphore.address(),

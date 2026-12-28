@@ -583,7 +583,8 @@ tt::tt_metal::ProgramDescriptor create_dispatch_program(
     // c_8: packet header CB for fabric sends (sender-only)
     if (operation_attributes.num_links > 0) {
         constexpr uint32_t num_packet_headers = 2;
-        auto packet_header_size_bytes = tt::tt_fabric::get_tt_fabric_packet_header_size_bytes();
+        const auto packet_header_size_bytes =
+            static_cast<uint32_t>(tt::tt_fabric::get_tt_fabric_packet_header_size_bytes());
         uint32_t packet_header_cb_size = num_packet_headers * packet_header_size_bytes;
 
         desc.cbs.push_back(tt::tt_metal::CBDescriptor{
@@ -645,7 +646,7 @@ tt::tt_metal::ProgramDescriptor create_dispatch_program(
         detail::get_page_size(dispatch_table_tensor),
 
         // Operation parameters (7)
-        mesh_view.num_devices(),  // num_devices
+        static_cast<uint32_t>(mesh_view.num_devices()),  // num_devices
         (uint32_t)hidden_size,
         operation_attributes.experts_per_chip,
         operation_attributes.num_routed_experts,
@@ -656,8 +657,8 @@ tt::tt_metal::ProgramDescriptor create_dispatch_program(
         // Mesh information (5)
         src_mesh_id,
         src_chip_id,
-        mesh_view.num_rows(),
-        mesh_view.num_cols(),
+        static_cast<uint32_t>(mesh_view.num_rows()),
+        static_cast<uint32_t>(mesh_view.num_cols()),
         linearized_mesh_coord,
 
         // Aligned page sizes (6)
@@ -798,9 +799,9 @@ tt::tt_metal::ProgramDescriptor create_dispatch_program(
             operation_attributes.max_dispatch_buffer_token_size,   // 19
             s,                                                     // 20: dispatch_core_idx
             num_cores,                                             // 21: num_dispatch_cores
-            mesh_view.num_devices(),                               // 22: num_devices
-            mesh_view.num_rows(),                                  // 23
-            mesh_view.num_cols(),                                  // 24
+            static_cast<uint32_t>(mesh_view.num_devices()),        // 22: num_devices
+            static_cast<uint32_t>(mesh_view.num_rows()),           // 23
+            static_cast<uint32_t>(mesh_view.num_cols()),           // 24
             linearized_mesh_coord,                                 // 25
             static_cast<uint32_t>(topology),                       // 26
             block_ct_dim_dispatch,                                 // 27: must match the compute kernel
@@ -930,12 +931,12 @@ tt::tt_metal::ProgramDescriptor create_dispatch_program(
     // KernelDescriptor::RTArgList builder so the framework records
     // BufferBindings for the cache-hit fast path.
     std::vector<uint32_t> base_runtime_args = {
-        input_tensor.mesh_buffer().address(),
-        indices_tensor.mesh_buffer().address(),
-        offsets_tensor.mesh_buffer().address(),
-        output_tensor.mesh_buffer().address(),
-        metadata_tensor.mesh_buffer().address(),
-        dispatch_table_tensor.mesh_buffer().address(),
+        static_cast<uint32_t>(input_tensor.mesh_buffer().address()),
+        static_cast<uint32_t>(indices_tensor.mesh_buffer().address()),
+        static_cast<uint32_t>(offsets_tensor.mesh_buffer().address()),
+        static_cast<uint32_t>(output_tensor.mesh_buffer().address()),
+        static_cast<uint32_t>(metadata_tensor.mesh_buffer().address()),
+        static_cast<uint32_t>(dispatch_table_tensor.mesh_buffer().address()),
         (uint32_t)cross_device_semaphore.address(),
         (uint32_t)init_semaphore.address(),
         0,                            // token_start_idx

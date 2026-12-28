@@ -13,6 +13,8 @@
 
 #include <stdint.h>
 
+#include "hostdevcommon/tt_packed.h"
+
 #include "../moe_ring_common.h"
 
 namespace expert_rows {
@@ -20,9 +22,9 @@ namespace expert_rows {
 constexpr uint32_t u16_bytes = sizeof(uint16_t);
 constexpr uint32_t bf16_bytes = 2;
 
-__attribute__((always_inline)) constexpr uint32_t div_up(uint32_t a, uint32_t b) { return (a + b - 1) / b; }
+TT_HOSTDEV_ALWAYS_INLINE constexpr uint32_t div_up(uint32_t a, uint32_t b) { return (a + b - 1) / b; }
 
-__attribute__((always_inline)) constexpr uint32_t align_up(  // allow-redefined-helper: shared with host code
+TT_HOSTDEV_ALWAYS_INLINE constexpr uint32_t align_up(  // allow-redefined-helper: shared with host code
     uint32_t bytes,
     uint32_t alignment) {
     return div_up(bytes, alignment) * alignment;
@@ -34,7 +36,7 @@ constexpr uint32_t tile_rows = 32;
 constexpr uint32_t face_rows = 16;
 constexpr uint32_t face_columns = 16;
 
-__attribute__((always_inline)) constexpr uint32_t row_tiles_of(uint32_t rows) { return div_up(rows, tile_rows); }
+TT_HOSTDEV_ALWAYS_INLINE constexpr uint32_t row_tiles_of(uint32_t rows) { return div_up(rows, tile_rows); }
 
 // Tiles per K row of a W0/W1 column group (W0 j, W1 j, W0 j + 1, W1 j + 1) and of a W2 output group. The last group of
 // a ring position can be half wide: a half block-column (W0 j, W1 j), or the last output group, two tiles wide.
@@ -50,7 +52,7 @@ constexpr uint32_t group_columns = 2;
 struct GroupRun {
     uint32_t count;
     bool half_last;
-    __attribute__((always_inline)) constexpr uint32_t width(uint32_t group) const {
+    TT_HOSTDEV_ALWAYS_INLINE constexpr uint32_t width(uint32_t group) const {
         return half_last && group + 1 == count ? half_group_tiles : group_tiles;
     }
     // tiles per K row of the whole run
@@ -58,7 +60,7 @@ struct GroupRun {
 };
 
 // CB blocks of block_tiles tiles that a run of `width` tiles per K row over `k_rows` K rows fills.
-__attribute__((always_inline)) constexpr uint32_t run_blocks(uint32_t width, uint32_t k_rows, uint32_t block_tiles) {
+TT_HOSTDEV_ALWAYS_INLINE constexpr uint32_t run_blocks(uint32_t width, uint32_t k_rows, uint32_t block_tiles) {
     return div_up(width * k_rows, block_tiles);
 }
 
@@ -124,20 +126,20 @@ template <bool weight_stationary, uint32_t expert_groups, typename JobRecords>
 struct GroupJobs {
     JobRecords table;
     uint32_t group, first, count;
-    __attribute__((always_inline)) uint32_t at(uint32_t job) const {
+    TT_HOSTDEV_ALWAYS_INLINE uint32_t at(uint32_t job) const {
         return weight_stationary ? first + job : group + expert_groups * job;
     }
-    __attribute__((always_inline)) uint32_t expert(uint32_t job) const { return table[at(job)].expert; }
-    __attribute__((always_inline)) uint32_t first_row(uint32_t job) const { return table[at(job)].first_row; }
-    __attribute__((always_inline)) uint32_t rows(uint32_t job) const { return table[at(job)].rows; }
+    TT_HOSTDEV_ALWAYS_INLINE uint32_t expert(uint32_t job) const { return table[at(job)].expert; }
+    TT_HOSTDEV_ALWAYS_INLINE uint32_t first_row(uint32_t job) const { return table[at(job)].first_row; }
+    TT_HOSTDEV_ALWAYS_INLINE uint32_t rows(uint32_t job) const { return table[at(job)].rows; }
     // a job of several row tiles holds each weight unit for all of them
-    __attribute__((always_inline)) bool held(uint32_t job) const { return weight_stationary && rows(job) > tile_rows; }
+    TT_HOSTDEV_ALWAYS_INLINE bool held(uint32_t job) const { return weight_stationary && rows(job) > tile_rows; }
 };
 
 // The group's jobs from the routing scratch: its job records, the ctl block's first job of each group
 // (weight-stationary) and the table's job count.
 template <bool weight_stationary, uint32_t expert_groups, typename JobRecords, typename FirstJobs>
-__attribute__((always_inline)) inline GroupJobs<weight_stationary, expert_groups, JobRecords> group_jobs(
+TT_HOSTDEV_ALWAYS_INLINE inline GroupJobs<weight_stationary, expert_groups, JobRecords> group_jobs(
     JobRecords table, FirstJobs group_first_job, uint32_t group, uint32_t table_jobs) {
     if (weight_stationary) {
         const uint32_t first = group_first_job[group];

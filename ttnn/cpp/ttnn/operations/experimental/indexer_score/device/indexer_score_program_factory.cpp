@@ -246,7 +246,7 @@ IndexerScoreProgramFactory::cached_program_t IndexerScoreProgramFactory::create_
     tt::tt_metal::SetCommonRuntimeArgs(
         program,
         writer_id,
-        {out.mesh_buffer().address(),
+        {static_cast<uint32_t>(out.mesh_buffer().address()),
          kv_len_tiles,
          chunk_t,
          geom.straddle_q_tile,

@@ -652,7 +652,8 @@ tt::tt_metal::ProgramDescriptor build_all_to_all_async_generic_program_descripto
 
     // Create CB for fabric
     const auto reserved_packet_header_CB_index = tt::CB::c_in4;
-    auto packet_header_size_bytes = tt::tt_fabric::get_tt_fabric_packet_header_size_bytes();
+    const auto packet_header_size_bytes =
+        static_cast<uint32_t>(tt::tt_fabric::get_tt_fabric_packet_header_size_bytes());
     const uint32_t num_packet_headers_storable = 4;
     desc.cbs.push_back(tt::tt_metal::CBDescriptor{
         .total_size = num_packet_headers_storable * packet_header_size_bytes * 2,

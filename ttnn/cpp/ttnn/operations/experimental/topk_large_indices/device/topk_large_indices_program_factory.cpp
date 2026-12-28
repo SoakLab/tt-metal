@@ -582,8 +582,9 @@ TopkLargeIndicesProgramFactory::cached_program_t TopkLargeIndicesProgramFactory:
         tensor_args.has_valid_length_metadata() ? tensor_args.valid_length_tensor->mesh_buffer().address() : 0u;
     const uint32_t valid_end_addr =
         tensor_args.has_valid_end_metadata() ? tensor_args.valid_end_tensor->mesh_buffer().address() : 0u;
-    std::vector<uint32_t> reader_common = {input.mesh_buffer().address(), meta_addr, 0, 0, valid_end_addr};
-    std::vector<uint32_t> writer_common = {indices.mesh_buffer().address()};
+    std::vector<uint32_t> reader_common = {
+        static_cast<uint32_t>(input.mesh_buffer().address()), meta_addr, 0, 0, valid_end_addr};
+    std::vector<uint32_t> writer_common = {static_cast<uint32_t>(indices.mesh_buffer().address())};
     if (two_level) {
         reader_common.resize(topk_common_args::two_level_row_stride + 1, 0);
     }

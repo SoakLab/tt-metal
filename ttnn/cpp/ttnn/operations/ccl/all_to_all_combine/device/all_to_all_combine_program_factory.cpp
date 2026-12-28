@@ -120,13 +120,14 @@ ttnn::device_operation::MeshWorkloadArtifacts::PerCoordProgram build_combine_pro
     // input sharded buffer
     DataflowBufferSpec data_dfb{
         .unique_id = DATA_DFB,
-        .entry_size = aligned_input_page_size_bytes,
+        .entry_size = static_cast<uint32_t>(aligned_input_page_size_bytes),
         .num_entries = buffering_factor,
         .data_format_metadata = input_data_format,
     };
 
     // full mapping buffer: only the reader reads pages into it and scans them
-    ScratchpadSpec mapping_sp{.unique_id = MAPPING_SP, .size_per_node = aligned_mapping_page_size_bytes};
+    ScratchpadSpec mapping_sp{
+        .unique_id = MAPPING_SP, .size_per_node = static_cast<uint32_t>(aligned_mapping_page_size_bytes)};
 
     // scratch space to store and share indices of per device experts
     using local_experts_t = uint16_t;
@@ -135,7 +136,7 @@ ttnn::device_operation::MeshWorkloadArtifacts::PerCoordProgram build_combine_pro
     const auto local_experts_dataformat = datatype_to_dataformat_converter(convert_to_data_type<local_experts_t>());
     DataflowBufferSpec local_experts_dfb{
         .unique_id = LOCAL_EXPERTS_DFB,
-        .entry_size = aligned_local_expert_page_size_bytes,
+        .entry_size = static_cast<uint32_t>(aligned_local_expert_page_size_bytes),
         .num_entries = 1,
         .data_format_metadata = local_experts_dataformat,
     };
@@ -143,7 +144,7 @@ ttnn::device_operation::MeshWorkloadArtifacts::PerCoordProgram build_combine_pro
     // metadata page buffer
     DataflowBufferSpec metadata_dfb{
         .unique_id = METADATA_DFB,
-        .entry_size = aligned_metadata_page_size_bytes,
+        .entry_size = static_cast<uint32_t>(aligned_metadata_page_size_bytes),
         .num_entries = 1,
         .data_format_metadata = metadata_data_format,
     };

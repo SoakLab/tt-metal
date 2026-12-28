@@ -314,7 +314,7 @@ ttnn::device_operation::ProgramArtifacts ArgMaxMultiCoreProgramFactory::create_p
     // groups get different per-core block counts, so group 1 needs its own (differently sized) DFB.
     dataflow_buffers.push_back(DataflowBufferSpec{
         .unique_id = SRC0,
-        .entry_size = src_dfb_copies * src_dfb_entry_size0,
+        .entry_size = static_cast<uint32_t>(src_dfb_copies * src_dfb_entry_size0),
         .num_entries = 1,
         .data_format_metadata = input_dfb_data_format,
     });
@@ -323,7 +323,7 @@ ttnn::device_operation::ProgramArtifacts ArgMaxMultiCoreProgramFactory::create_p
     if (num_cores1 > 0) {
         dataflow_buffers.push_back(DataflowBufferSpec{
             .unique_id = SRC1,
-            .entry_size = src_dfb_copies * src_dfb_entry_size1,
+            .entry_size = static_cast<uint32_t>(src_dfb_copies * src_dfb_entry_size1),
             .num_entries = 1,
             .data_format_metadata = input_dfb_data_format,
         });
@@ -332,7 +332,7 @@ ttnn::device_operation::ProgramArtifacts ArgMaxMultiCoreProgramFactory::create_p
     // Create output DFB based on the output shape's last dimension
     dataflow_buffers.push_back(DataflowBufferSpec{
         .unique_id = DST,
-        .entry_size = dst_page_size,
+        .entry_size = static_cast<uint32_t>(dst_page_size),
         .num_entries = 1,
         .data_format_metadata = output_dfb_data_format,
     });
@@ -340,7 +340,7 @@ ttnn::device_operation::ProgramArtifacts ArgMaxMultiCoreProgramFactory::create_p
     // Create intermediate DFB for indices based on number of cores and output shape's last dimension
     dataflow_buffers.push_back(DataflowBufferSpec{
         .unique_id = RED_IDXS,
-        .entry_size = out_idxs_page_size,
+        .entry_size = static_cast<uint32_t>(out_idxs_page_size),
         .num_entries = 1,
         .data_format_metadata = output_dfb_data_format,
     });
@@ -348,7 +348,7 @@ ttnn::device_operation::ProgramArtifacts ArgMaxMultiCoreProgramFactory::create_p
     // Create intermediate DFB for values based on number of cores and output shape's last dimension
     dataflow_buffers.push_back(DataflowBufferSpec{
         .unique_id = RED_VALS,
-        .entry_size = out_vals_page_size,
+        .entry_size = static_cast<uint32_t>(out_vals_page_size),
         .num_entries = 1,
         .data_format_metadata = input_dfb_data_format,
     });

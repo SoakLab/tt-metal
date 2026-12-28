@@ -21,8 +21,8 @@ PYTHON = f"cp{sys.version_info[0]}{sys.version_info[1]}"
 SOURCE = "https://github.com/SoakLab/tt-metal/tree/p150-windows"
 # Of the libraries that CMake gets, these are for tests and tools and not in the extension module.
 NOT_LINKED = {"GTest", "benchmark", "cxxopts"}
-# Windows refuses longer paths. This leaves 90 characters for the folder of the Python environment.
-LONGEST = 170
+# Windows refuses longer paths. This leaves 88 characters for the folder of the Python environment.
+LONGEST = 172
 
 
 def write_wheel(out, name, version, tag, headers, readme, files):

@@ -460,10 +460,10 @@ LlamaReduceScatterPlan make_llama_reduce_scatter_plan(
         plan.ring_size,
         plan.input_page_size,
         plan.output_cores_per_device,
-        packet_start_worker_core.at(0).x,
-        packet_start_worker_core.at(0).y,
-        packet_end_worker_core.at(0).x,
-        packet_end_worker_core.at(0).y,
+        static_cast<uint32_t>(packet_start_worker_core.at(0).x),
+        static_cast<uint32_t>(packet_start_worker_core.at(0).y),
+        static_cast<uint32_t>(packet_end_worker_core.at(0).x),
+        static_cast<uint32_t>(packet_end_worker_core.at(0).y),
         static_cast<uint32_t>(sender_cores.size()),
         total_num_read_txns,
         fused_signaler ? 1u : 0u};
@@ -481,8 +481,8 @@ LlamaReduceScatterPlan make_llama_reduce_scatter_plan(
         plan.ring_size,
         plan.input_page_size,
         plan.output_cores_per_device,
-        packet_receiver_worker_core.x,
-        packet_receiver_worker_core.y,
+        static_cast<uint32_t>(packet_receiver_worker_core.x),
+        static_cast<uint32_t>(packet_receiver_worker_core.y),
         static_cast<uint32_t>(packet_worker_cores.size()),
         plan.topology == tt::tt_fabric::Topology::Ring ? 1u : 0u};
     plan.writer_defines = plan.reader_defines;

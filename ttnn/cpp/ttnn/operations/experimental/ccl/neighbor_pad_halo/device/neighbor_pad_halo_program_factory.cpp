@@ -178,7 +178,7 @@ NpHaloScatterSetup setup_interior_scatter(
                 c,
                 {geom.input_buffer->address(),
                  geom.halo_buffer->address(),
-                 padded_tensor.address(),
+                 static_cast<uint32_t>(padded_tensor.address()),
                  start,
                  count,
                  /*exchange_done=*/0u,

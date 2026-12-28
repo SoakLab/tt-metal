@@ -253,11 +253,12 @@ ProgramDescriptor SendDirectAsyncProgramFactory::create_descriptor(
         reader.runtime_args.emplace_back(
             sender_core_coord,
             KernelDescriptor::CoreRuntimeArgs{
-                input_tensor.mesh_buffer().address(),  // smuggled-rta-ok: patched in override_runtime_arguments
-                pages_for_this_core,                   // num_pages
-                page_start_offset,                     // page_start_offset
-                num_whole_packets,                     // num_whole_packets
-                num_pages_remainder,                   // num_pages_remainder
+                static_cast<uint32_t>(
+                    input_tensor.mesh_buffer().address()),  // smuggled-rta-ok: patched in override_runtime_arguments
+                pages_for_this_core,                        // num_pages
+                page_start_offset,                          // page_start_offset
+                num_whole_packets,                          // num_whole_packets
+                num_pages_remainder,                        // num_pages_remainder
             });
 
         std::vector<uint32_t> writer_rt_args = {

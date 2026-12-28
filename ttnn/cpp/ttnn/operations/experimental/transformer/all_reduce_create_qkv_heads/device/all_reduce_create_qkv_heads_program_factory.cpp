@@ -608,7 +608,7 @@ ProgramDescriptor AllReduceCreateQkvHeadsMeshWorkloadFactory::create_descriptor(
         q_base_addr,
         k_base_addr,
         v_base_addr,
-        batch_offset_tensor.mesh_buffer().address(),
+        static_cast<uint32_t>(batch_offset_tensor.mesh_buffer().address()),
         0,
         output_tensor_shard_num_pages};
     reader_writer_runtime_args_template.insert(

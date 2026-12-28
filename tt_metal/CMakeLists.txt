@@ -7,6 +7,7 @@ if(WIN32)
     # template lambdas, simde AVX2 frame decode) and is not supported on Windows: its sources are
     # left out, and MeshDeviceImpl::init_streaming_profiler() rejects TT_METAL_STREAMING_PROFILER.
     list(FILTER TT_METAL_SOURCES EXCLUDE REGEX "^impl/streaming_profiler/")
+    list(APPEND TT_METAL_SOURCES impl/device/streaming_profiler_unsupported.cpp)
     # Tells the tt-wind driver how much of the card is in use.
     list(APPEND TT_METAL_SOURCES impl/device/use_reporter.cpp)
 endif()

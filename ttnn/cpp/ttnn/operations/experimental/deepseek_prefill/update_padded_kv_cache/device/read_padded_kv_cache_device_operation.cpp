@@ -231,9 +231,10 @@ tt::tt_metal::ProgramDescriptor Op::ProgramFactory::create_descriptor(
         args.first_layer,
         args.num_layers,
         cache.padded_shape()[-2],
-        tensor_args.slot_idx.mesh_buffer().address(),          // smuggled-rta-ok: 1-element metadata tensor, read
-                                                               // on device; patched on every cache hit
-        tensor_args.kv_actual_global.mesh_buffer().address(),  // smuggled-rta-ok: as above
+        static_cast<uint32_t>(
+            tensor_args.slot_idx.mesh_buffer().address()),  // smuggled-rta-ok: 1-element metadata tensor, read
+                                                            // on device; patched on every cache hit
+        static_cast<uint32_t>(tensor_args.kv_actual_global.mesh_buffer().address()),  // smuggled-rta-ok: as above
     });
     kernel.emplace_common_runtime_args({cache.mesh_tensor()});
     kernel.emplace_common_runtime_args({output.mesh_tensor()});

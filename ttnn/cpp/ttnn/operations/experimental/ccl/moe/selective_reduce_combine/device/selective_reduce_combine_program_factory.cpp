@@ -406,7 +406,10 @@ CombineFabric plan_combine_fabric(
         const uint32_t link = worker / num_workers_per_link, link_worker = worker % num_workers_per_link;
         const auto link_sync_core = mesh_device.worker_core_from_logical_core(workers.at(link * num_workers_per_link));
         std::vector<uint32_t> args = {
-            static_cast<uint32_t>(link_worker == 0), link_sync_semaphore_id, link_sync_core.x, link_sync_core.y};
+            static_cast<uint32_t>(link_worker == 0),
+            link_sync_semaphore_id,
+            static_cast<uint32_t>(link_sync_core.x),
+            static_cast<uint32_t>(link_sync_core.y)};
         // this worker is logical channel link_worker on each mux of its link
         for (std::size_t d = 0; d < neighbors.size(); ++d) {
             mux_config.append_client_connection_rt_args(

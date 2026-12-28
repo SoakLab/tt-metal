@@ -255,7 +255,7 @@ ttnn::device_operation::ProgramArtifacts AccumulationProgramFactory::create_prog
     const auto& output_tensor{tensor_return_value.mesh_tensor()};
     const auto& input_shape{input_tensor.padded_shape()};
 
-    const uint32_t input_rank{input_tensor.padded_shape().rank()};
+    const uint32_t input_rank = static_cast<uint32_t>(input_tensor.padded_shape().rank());
 
     const int32_t dim{
         (operation_attributes.dim >= 0) ? operation_attributes.dim

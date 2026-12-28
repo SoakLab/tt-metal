@@ -113,7 +113,7 @@ SliceWriteRuntimeArgs get_slice_write_runtime_args_rm_sharded_input(
 
     log_debug(tt::LogOp, "Output Buffer address: {}", output_buffer->address());
     std::vector<uint32_t> common_writer_kernel_args = {
-        output_buffer->address() + (output_tensor_start[-1] * output_tensor.element_size()),
+        static_cast<uint32_t>(output_buffer->address() + (output_tensor_start[-1] * output_tensor.element_size())),
         output_row_size_bytes,
         input_row_size_bytes,
         input_row_size_bytes_offset,

@@ -40,9 +40,18 @@ constexpr unsigned weight_flag_column(unsigned mask, unsigned part) {
 }
 inline constexpr unsigned kFoldedReductionColumn = weight_flag_column(kFolded, 1);
 
+// Not __builtin_popcount: the host includes this header too, and MSVC does not have it.
+constexpr unsigned count_ones(unsigned mask) {
+    unsigned ones = 0;
+    for (; mask != 0; mask &= mask - 1) {
+        ++ones;
+    }
+    return ones;
+}
+
 constexpr bool valid_panels(unsigned mask) {
-    return __builtin_popcount(mask & ((1u << kPanelColumns) - 1)) == 4 &&
-           __builtin_popcount(mask >> kPanelColumns) == 4 && (mask >> kColumns) == 0 &&
+    return count_ones(mask & ((1u << kPanelColumns) - 1)) == 4 && count_ones(mask >> kPanelColumns) == 4 &&
+           (mask >> kColumns) == 0 &&
            !(mask & ((1u << weight_flag_column(mask, 0)) | (1u << weight_flag_column(mask, 1))));
 }
 static_assert(valid_panels(kRectangular) && valid_panels(kFolded));

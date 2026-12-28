@@ -1190,7 +1190,8 @@ void ring_attention_all_gather_async_multi_core_with_workers_helper(
     sender_reader_forward_kernel.config = WriterConfigDescriptor{};
     sender_reader_forward_kernel.compile_time_args =
         make_reader_compile_time_args(sender_forward_cb_index, kForwardDirection);
-    sender_reader_forward_kernel.common_runtime_args = {ring_index, num_targets_forward, num_targets_backward};
+    sender_reader_forward_kernel.common_runtime_args = {
+        ring_index, static_cast<uint32_t>(num_targets_forward), static_cast<uint32_t>(num_targets_backward)};
 
     // Writer
     KernelDescriptor sender_writer_forward_kernel{};
@@ -1204,7 +1205,11 @@ void ring_attention_all_gather_async_multi_core_with_workers_helper(
         sender_writer_forward_kernel.defines.emplace_back("RING_ATTENTION_BALANCE", "1");
     }
     sender_writer_forward_kernel.common_runtime_args = {
-        ring_index, num_targets_forward, num_targets_backward, unicast_backward_args[0], unicast_backward_args[1]};
+        ring_index,
+        static_cast<uint32_t>(num_targets_forward),
+        static_cast<uint32_t>(num_targets_backward),
+        unicast_backward_args[0],
+        unicast_backward_args[1]};
     // Backward Direction
     // Reader
     KernelDescriptor sender_reader_backward_kernel{};
@@ -1214,7 +1219,8 @@ void ring_attention_all_gather_async_multi_core_with_workers_helper(
     sender_reader_backward_kernel.config = WriterConfigDescriptor{};
     sender_reader_backward_kernel.compile_time_args =
         make_reader_compile_time_args(sender_backward_cb_index, kBackwardDirection);
-    sender_reader_backward_kernel.common_runtime_args = {ring_index, num_targets_forward, num_targets_backward};
+    sender_reader_backward_kernel.common_runtime_args = {
+        ring_index, static_cast<uint32_t>(num_targets_forward), static_cast<uint32_t>(num_targets_backward)};
 
     // Writer
     KernelDescriptor sender_writer_backward_kernel{};
@@ -1228,7 +1234,11 @@ void ring_attention_all_gather_async_multi_core_with_workers_helper(
         sender_writer_backward_kernel.defines.emplace_back("RING_ATTENTION_BALANCE", "1");
     }
     sender_writer_backward_kernel.common_runtime_args = {
-        ring_index, num_targets_forward, num_targets_backward, unicast_forward_args[0], unicast_forward_args[1]};
+        ring_index,
+        static_cast<uint32_t>(num_targets_forward),
+        static_cast<uint32_t>(num_targets_backward),
+        unicast_forward_args[0],
+        unicast_forward_args[1]};
 
     /* All gather fusion */
     // Inline equivalent of AllGatherFusedOpSignaler::init_all_gather for the descriptor

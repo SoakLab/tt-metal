@@ -407,21 +407,21 @@ AttnResGatherSoftmaxMeshWorkloadFactory::cached_program_t AttnResGatherSoftmaxMe
         program,
         reader_kernel_id,
         {site_offsets.partial,
-         running_sum.mesh_buffer().address(),
-         partial.mesh_buffer().address(),
-         q.mesh_buffer().address(),
-         pending.mesh_buffer().address()});
+         static_cast<uint32_t>(running_sum.mesh_buffer().address()),
+         static_cast<uint32_t>(partial.mesh_buffer().address()),
+         static_cast<uint32_t>(q.mesh_buffer().address()),
+         static_cast<uint32_t>(pending.mesh_buffer().address())});
     std::vector<uint32_t> writer_common = {
         site_offsets.shift,
         site_offsets.mass,
-        stats.mesh_buffer().address(),
-        shift.mesh_buffer().address(),
-        mass.mesh_buffer().address(),
-        output.mesh_buffer().address(),
-        total.mesh_buffer().address(),
+        static_cast<uint32_t>(stats.mesh_buffer().address()),
+        static_cast<uint32_t>(shift.mesh_buffer().address()),
+        static_cast<uint32_t>(mass.mesh_buffer().address()),
+        static_cast<uint32_t>(output.mesh_buffer().address()),
+        static_cast<uint32_t>(total.mesh_buffer().address()),
         my_rank,
-        gather_physical.x,
-        gather_physical.y};
+        static_cast<uint32_t>(gather_physical.x),
+        static_cast<uint32_t>(gather_physical.y)};
     if (chunks_per_row > 1) {
         // Each row's leader, its chunk 0 core, where the row's other chunks send their pairs.
         for (uint32_t g = 0; g < Ht; ++g) {
@@ -458,7 +458,7 @@ AttnResGatherSoftmaxMeshWorkloadFactory::cached_program_t AttnResGatherSoftmaxMe
     }
 
     std::vector<uint32_t> gather_rt_args = {
-        stats.mesh_buffer().address(),
+        static_cast<uint32_t>(stats.mesh_buffer().address()),
         my_rank,
         static_cast<uint32_t>(operation_attributes.semaphore.address()),
         static_cast<uint32_t>(fold_ranges.size())};

@@ -486,8 +486,8 @@ tt::tt_metal::ProgramDescriptor build_unicast_descriptor_at(
                     final_skip,            // last-iteration slice skip (even-ring split)
                     final_count,           // last-iteration slice length (even-ring split)
                     local_copy ? 1u : 0u,  // write local data into local output on iteration 0
-                    data_valid_sem
-                        .address(),  // smuggled-rta-ok: persistent GlobalSemaphore (parked on the WorkloadDescriptor)
+                    static_cast<uint32_t>(data_valid_sem.address()),  // smuggled-rta-ok: persistent GlobalSemaphore
+                                                                      // (parked on the WorkloadDescriptor)
                 };
                 emplace_runtime_args_with_leading_buffers(
                     desc.kernels[reader_kernel_id],
@@ -498,20 +498,20 @@ tt::tt_metal::ProgramDescriptor build_unicast_descriptor_at(
                 const auto route_node =
                     neighbor.has_value() ? mesh_device->get_fabric_node_id(*neighbor) : sender_fabric_node_id;
                 std::vector<uint32_t> writer_rt_args = {
-                    num_iters,    // iterations this direction runs
-                    slice_count,  // this worker's slice length (elements)
-                    final_count,  // last-iteration slice length (even-ring split)
-                    barrier_sem
-                        .address(),  // smuggled-rta-ok: persistent GlobalSemaphore (parked on the WorkloadDescriptor)
-                    data_valid_sem
-                        .address(),  // smuggled-rta-ok: persistent GlobalSemaphore (parked on the WorkloadDescriptor)
-                    (uint32_t)partner_core.x,         // barrier_sem target (neighbor partner core x)
-                    (uint32_t)partner_core.y,         // barrier_sem target (neighbor partner core y)
-                    (uint32_t)mirror_core.x,          // data_valid_sem target (neighbor mirror core x)
-                    (uint32_t)mirror_core.y,          // data_valid_sem target (neighbor mirror core y)
-                    slots_per_sync,                   // signal data_valid every this many slots
-                    (uint32_t)route_node.chip_id,     // neighbor chip id (packet header 2D route)
-                    (uint32_t)(*route_node.mesh_id),  // neighbor mesh id (packet header 2D route)
+                    num_iters,                                        // iterations this direction runs
+                    slice_count,                                      // this worker's slice length (elements)
+                    final_count,                                      // last-iteration slice length (even-ring split)
+                    static_cast<uint32_t>(barrier_sem.address()),     // smuggled-rta-ok: persistent GlobalSemaphore
+                                                                      // (parked on the WorkloadDescriptor)
+                    static_cast<uint32_t>(data_valid_sem.address()),  // smuggled-rta-ok: persistent GlobalSemaphore
+                                                                      // (parked on the WorkloadDescriptor)
+                    (uint32_t)partner_core.x,                         // barrier_sem target (neighbor partner core x)
+                    (uint32_t)partner_core.y,                         // barrier_sem target (neighbor partner core y)
+                    (uint32_t)mirror_core.x,                          // data_valid_sem target (neighbor mirror core x)
+                    (uint32_t)mirror_core.y,                          // data_valid_sem target (neighbor mirror core y)
+                    slots_per_sync,                                   // signal data_valid every this many slots
+                    (uint32_t)route_node.chip_id,                     // neighbor chip id (packet header 2D route)
+                    (uint32_t)(*route_node.mesh_id),                  // neighbor mesh id (packet header 2D route)
                 };
                 TT_FATAL(num_iters == 0 || neighbor.has_value(), "an active direction must have a neighbor");
                 if (num_iters > 0 && use_mux) {

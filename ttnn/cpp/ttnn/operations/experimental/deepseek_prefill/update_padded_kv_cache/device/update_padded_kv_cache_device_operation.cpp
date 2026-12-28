@@ -822,7 +822,8 @@ tt::tt_metal::ProgramDescriptor UpdatePaddedKvCacheDeviceOperation::ProgramFacto
             kv_actual_global_addr,  // smuggled-rta-ok: 1-element metadata tensor DRAM addr; read on-device
             // Arg 10: valid_global's DRAM addr when clamping, else an inert 0 (always present so the
             // indices never shift).
-            has_valid ? tensor_args.valid_global->mesh_buffer().address() : 0u,  // smuggled-rta-ok: as above
+            has_valid ? static_cast<uint32_t>(tensor_args.valid_global->mesh_buffer().address())
+                      : 0u,  // smuggled-rta-ok: as above
         });
     } else {
         writer_kernel.emplace_common_runtime_args({
@@ -1027,9 +1028,9 @@ std::array<uint32_t, 3> ring_metadata_args(
     const RingOp::operation_attributes_t& args, const RingOp::tensor_args_t& tensor_args) {
     if (ring_has_metadata(tensor_args)) {
         return {
-            tensor_args.slot_idx->mesh_buffer().address(),
-            tensor_args.kv_actual_global->mesh_buffer().address(),
-            tensor_args.valid_global->mesh_buffer().address(),
+            static_cast<uint32_t>(tensor_args.slot_idx->mesh_buffer().address()),
+            static_cast<uint32_t>(tensor_args.kv_actual_global->mesh_buffer().address()),
+            static_cast<uint32_t>(tensor_args.valid_global->mesh_buffer().address()),
         };
     }
     return {args.slot_idx, args.kv_actual_global, args.valid_global};

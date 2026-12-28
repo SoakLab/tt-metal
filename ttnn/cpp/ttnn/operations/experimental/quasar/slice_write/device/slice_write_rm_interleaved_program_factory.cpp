@@ -107,7 +107,7 @@ SliceWriteRuntimeArgs get_slice_write_runtime_args_rm(
         tt::round_up(input_row_size_bytes + page_alignment_offset, src_buffer_alignment);
 
     std::vector<uint32_t> common_writer_kernel_args = {
-        output_buffer->address(),
+        static_cast<uint32_t>(output_buffer->address()),
         output_row_size_bytes,
         input_row_size_bytes,
         input_row_size_bytes_offset,
@@ -166,7 +166,7 @@ SliceWriteRuntimeArgs get_slice_write_runtime_args_rm(
         writer_kernel_args.insert(writer_kernel_args.end(), rev_stride.begin(), rev_stride.end());
 
         std::vector<uint32_t> reader_kernel_args = {
-            input_buffer->address(),
+            static_cast<uint32_t>(input_buffer->address()),
             input_row_size_bytes,
             input_row_size_bytes_offset,
             num_sticks_per_core,

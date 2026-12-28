@@ -379,8 +379,8 @@ PerTokenCastBackProgramFactory::cached_program_t PerTokenCastBackProgramFactory:
                 program,
                 reader_kernel_id,
                 core,
-                {src_e4m3_buffer->address(),
-                 src_scale_buffer->address(),
+                {static_cast<uint32_t>(src_e4m3_buffer->address()),
+                 static_cast<uint32_t>(src_scale_buffer->address()),
                  region_buffer->address(),
                  counts_buffer->address(),
                  table_buffer->address(),
@@ -390,7 +390,7 @@ PerTokenCastBackProgramFactory::cached_program_t PerTokenCastBackProgramFactory:
                 program,
                 writer_kernel_id,
                 core,
-                {dst_buffer->address(),
+                {static_cast<uint32_t>(dst_buffer->address()),
                  region_buffer->address(),
                  counts_buffer->address(),
                  table_buffer->address(),
@@ -416,9 +416,17 @@ PerTokenCastBackProgramFactory::cached_program_t PerTokenCastBackProgramFactory:
                 program,
                 reader_kernel_id,
                 core,
-                {src_e4m3_buffer->address(), src_scale_buffer->address(), num_blocks, row_offset, rows_for_core, H});
+                {static_cast<uint32_t>(src_e4m3_buffer->address()),
+                 static_cast<uint32_t>(src_scale_buffer->address()),
+                 num_blocks,
+                 row_offset,
+                 rows_for_core,
+                 H});
             SetRuntimeArgs(
-                program, writer_kernel_id, core, {dst_buffer->address(), num_blocks, row_offset, rows_for_core, H});
+                program,
+                writer_kernel_id,
+                core,
+                {static_cast<uint32_t>(dst_buffer->address()), num_blocks, row_offset, rows_for_core, H});
             SetRuntimeArgs(program, compute_kernel_id, core, {num_blocks});
             row_offset += rows_for_core;
         }

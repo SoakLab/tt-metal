@@ -359,7 +359,9 @@ tt::tt_metal::ProgramDescriptor build_program(
         tt::tt_metal::CBDescriptor cb{.total_size = (bytes + unit - 1) / unit * unit, .core_ranges = cores};
         for (const auto& part : parts) {
             cb.format_descriptors.push_back(tt::tt_metal::CBFormatDescriptor{
-                .buffer_index = part.index, .data_format = part.format, .page_size = tt::tile_size(part.format)});
+                .buffer_index = static_cast<uint8_t>(part.index),
+                .data_format = part.format,
+                .page_size = tt::tile_size(part.format)});
         }
         return cb;
     };

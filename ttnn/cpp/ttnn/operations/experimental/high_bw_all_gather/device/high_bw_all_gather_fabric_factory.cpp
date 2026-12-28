@@ -828,16 +828,20 @@ std::pair<std::vector<uint32_t>, std::vector<uint32_t>> common_args(
     uint32_t shards_arrived_counter_address,
     uint32_t downstream_started_counter_address) {
     std::vector<uint32_t> reader{
-        tensor_args.input_tensor.mesh_buffer().address(),
-        output.mesh_buffer().address(),
+        static_cast<uint32_t>(tensor_args.input_tensor.mesh_buffer().address()),
+        static_cast<uint32_t>(output.mesh_buffer().address()),
         shards_arrived_counter_address,
-        tensor_args.has_batch_index_metadata() ? tensor_args.input_batch_index_tensor->mesh_buffer().address() : 0u,
+        tensor_args.has_batch_index_metadata()
+            ? static_cast<uint32_t>(tensor_args.input_batch_index_tensor->mesh_buffer().address())
+            : 0u,
         args.batch_slot_num_layers,
         args.batch_slot_layer_idx,
         host_cache_slot_first_page(args, geometry),
         geometry.pages_per_cache_slot};
     std::vector<uint32_t> sender{
-        output.mesh_buffer().address(), shards_arrived_counter_address, downstream_started_counter_address};
+        static_cast<uint32_t>(output.mesh_buffer().address()),
+        shards_arrived_counter_address,
+        downstream_started_counter_address};
     // the chip shard geometry: [0] prefix tensor address [1] valid pages per outer slice (host) [2] outer slices [3]
     // pages per outer slice [4] ranks [5] KV slab [6] full gathered length [7] pages per KV slab [8] output pages per
     // outer slice

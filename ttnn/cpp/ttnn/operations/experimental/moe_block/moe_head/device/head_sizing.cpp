@@ -1044,6 +1044,15 @@ std::vector<uint32_t> ReduceScatterPlan::compute_args(uint32_t position, uint32_
 // ---------------------------------------------------------------------------------------------------------------------
 // SharedExpertSizing
 
+namespace {
+// Here and not in the constructor: MSVC 19.44 crashes on a lambda that returns an optional of a local struct.
+struct MixedPasses {
+    std::vector<uint32_t> latent_column_tiles;
+    uint32_t passes = 0;
+    std::vector<std::vector<uint32_t>> widths, latent;
+};
+}  // namespace
+
 SharedExpertSizing::SharedExpertSizing(const SharedExpertArgs& sizing_args, const ReduceScatterPlan& reduce_scatter) :
     args(sizing_args),
     scatter_columns(reduce_scatter.scatter == -1),
@@ -1115,11 +1124,6 @@ SharedExpertSizing::SharedExpertSizing(const SharedExpertArgs& sizing_args, cons
         // (mixed: a latent tile a column, the rest each to the column with the fewest tiles - the totals level; then a
         // column's units - pairs (2 tiles), then latent tiles - fill its passes in order, leaving a unit for each pass
         // still to come; nothing: a layout that does not fit, the latent-only passes then)
-        struct MixedPasses {
-            std::vector<uint32_t> latent_column_tiles;
-            uint32_t passes = 0;
-            std::vector<std::vector<uint32_t>> widths, latent;
-        };
         auto mixed = [&]() -> std::optional<MixedPasses> {
             if (*sizing_args.latent < engine_columns) {
                 return std::nullopt;

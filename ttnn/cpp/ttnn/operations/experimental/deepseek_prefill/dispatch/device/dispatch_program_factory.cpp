@@ -930,12 +930,12 @@ tt::tt_metal::ProgramDescriptor create_dispatch_program(
     // KernelDescriptor::RTArgList builder so the framework records
     // BufferBindings for the cache-hit fast path.
     std::vector<uint32_t> base_runtime_args = {
-        input_tensor.mesh_buffer().address(),
-        indices_tensor.mesh_buffer().address(),
-        offsets_tensor.mesh_buffer().address(),
-        output_tensor.mesh_buffer().address(),
-        metadata_tensor.mesh_buffer().address(),
-        dispatch_table_tensor.mesh_buffer().address(),
+        static_cast<uint32_t>(input_tensor.mesh_buffer().address()),
+        static_cast<uint32_t>(indices_tensor.mesh_buffer().address()),
+        static_cast<uint32_t>(offsets_tensor.mesh_buffer().address()),
+        static_cast<uint32_t>(output_tensor.mesh_buffer().address()),
+        static_cast<uint32_t>(metadata_tensor.mesh_buffer().address()),
+        static_cast<uint32_t>(dispatch_table_tensor.mesh_buffer().address()),
         (uint32_t)cross_device_semaphore.address(),
         (uint32_t)init_semaphore.address(),
         0,                            // token_start_idx

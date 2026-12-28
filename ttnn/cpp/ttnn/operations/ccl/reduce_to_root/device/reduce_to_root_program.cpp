@@ -728,16 +728,16 @@ ttnn::device_operation::CachedProgram<ReduceToRootOp::ReduceToRoot::shared_varia
 
             if (is_sender_device) {
                 reader_runtime_args = {
-                    input_tensor_l.mesh_buffer().address(),
-                    input_tensor_s.mesh_buffer().address(),
-                    input_tensor_m.mesh_buffer().address(),
+                    static_cast<uint32_t>(input_tensor_l.mesh_buffer().address()),
+                    static_cast<uint32_t>(input_tensor_s.mesh_buffer().address()),
+                    static_cast<uint32_t>(input_tensor_m.mesh_buffer().address()),
                     core_noc_x,
                     core_noc_y};
                 tt::tt_metal::SetRuntimeArgs(program, reader_kernel, c, reader_runtime_args);
 
                 writer_runtime_args = {
-                    intermediate_tensor.mesh_buffer().address(),
-                    semaphore_round1.address(),
+                    static_cast<uint32_t>(intermediate_tensor.mesh_buffer().address()),
+                    static_cast<uint32_t>(semaphore_round1.address()),
                     core_noc_x,
                     core_noc_y,
                 };
@@ -760,12 +760,12 @@ ttnn::device_operation::CachedProgram<ReduceToRootOp::ReduceToRoot::shared_varia
                     mesh_device->worker_core_from_logical_core(all_mux_cores[start_idx + 1]);
                 reader_runtime_args = {
                     0,  // fabric_2_idx,
-                    input_tensor_l.mesh_buffer().address(),
-                    input_tensor_s.mesh_buffer().address(),
-                    input_tensor_m.mesh_buffer().address(),
-                    intermediate_tensor.mesh_buffer().address(),
-                    semaphore_round1.address(),
-                    semaphore_round2.address(),
+                    static_cast<uint32_t>(input_tensor_l.mesh_buffer().address()),
+                    static_cast<uint32_t>(input_tensor_s.mesh_buffer().address()),
+                    static_cast<uint32_t>(input_tensor_m.mesh_buffer().address()),
+                    static_cast<uint32_t>(intermediate_tensor.mesh_buffer().address()),
+                    static_cast<uint32_t>(semaphore_round1.address()),
+                    static_cast<uint32_t>(semaphore_round2.address()),
                     core_noc_x,
                     core_noc_y};
 
@@ -797,9 +797,9 @@ ttnn::device_operation::CachedProgram<ReduceToRootOp::ReduceToRoot::shared_varia
 
                 tt::tt_metal::SetRuntimeArgs(program, reader_kernel, c, reader_runtime_args);
                 writer_runtime_args = {
-                    output_tensor_l.mesh_buffer().address(),
-                    output_tensor_s.mesh_buffer().address(),
-                    output_tensor_m.mesh_buffer().address(),
+                    static_cast<uint32_t>(output_tensor_l.mesh_buffer().address()),
+                    static_cast<uint32_t>(output_tensor_s.mesh_buffer().address()),
+                    static_cast<uint32_t>(output_tensor_m.mesh_buffer().address()),
                     core_noc_x,
                     core_noc_y};
                 tt::tt_metal::SetRuntimeArgs(program, writer_kernel, c, writer_runtime_args);
@@ -808,11 +808,11 @@ ttnn::device_operation::CachedProgram<ReduceToRootOp::ReduceToRoot::shared_varia
                 CoreCoord mux_virtual_core_bwd =
                     mesh_device->worker_core_from_logical_core(all_mux_cores[start_idx + 1]);
                 reader_runtime_args = {
-                    input_tensor_l.mesh_buffer().address(),
-                    input_tensor_s.mesh_buffer().address(),
-                    input_tensor_m.mesh_buffer().address(),
-                    intermediate_tensor.mesh_buffer().address(),
-                    semaphore_round1.address(),
+                    static_cast<uint32_t>(input_tensor_l.mesh_buffer().address()),
+                    static_cast<uint32_t>(input_tensor_s.mesh_buffer().address()),
+                    static_cast<uint32_t>(input_tensor_m.mesh_buffer().address()),
+                    static_cast<uint32_t>(intermediate_tensor.mesh_buffer().address()),
+                    static_cast<uint32_t>(semaphore_round1.address()),
                     core_noc_x,
                     core_noc_y};
 
@@ -829,7 +829,10 @@ ttnn::device_operation::CachedProgram<ReduceToRootOp::ReduceToRoot::shared_varia
 
                 tt::tt_metal::SetRuntimeArgs(program, reader_kernel, c, reader_runtime_args);
                 writer_runtime_args = {
-                    intermediate_tensor.mesh_buffer().address(), semaphore_round2.address(), core_noc_x, core_noc_y};
+                    static_cast<uint32_t>(intermediate_tensor.mesh_buffer().address()),
+                    static_cast<uint32_t>(semaphore_round2.address()),
+                    core_noc_x,
+                    core_noc_y};
                 fabric_mux_rt_args(
                     c == termination_master,
                     tt::tt_fabric::FabricMuxChannelType::FULL_SIZE_CHANNEL,
