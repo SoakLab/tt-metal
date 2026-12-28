@@ -8,7 +8,7 @@ tt-exalens==0.4.1; platform_system != "Windows"
 tt-smi==6.7.0; platform_system != "Windows"
 
 # Windows: tt-exalens 0.4.4 asks for tt-umd 0.9.17, as 0.4.1 and tt-smi 6.7.0 both ask for 0.9.12 above. The two come
-# from github.com/luxlith. tt-smi comes with the setup program of tt-wind and is a program of its own, not a package.
+# from github.com/SoakLab. tt-smi comes with the setup program of tt-wind and is a program of its own, not a package.
 tt-exalens==0.4.4; platform_system == "Windows"
 
 coverage[toml]==7.10.5

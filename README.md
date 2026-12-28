@@ -1,5 +1,5 @@
 > [!IMPORTANT]
-> **This branch is the Windows port of TT-Metalium, TT-NN and TT-LLK, for the [tt-wind](https://github.com/luxlith/tt-wind)
+> **This branch is the Windows port of TT-Metalium, TT-NN and TT-LLK, for the [tt-wind](https://github.com/SoakLab/tt-wind)
 > driver** (Windows 11, Blackhole p100 and p150). A community project, not made or supported by Tenstorrent.
 >
 > - **Start here: [windows/README.md](windows/README.md)** (matching versions, build, first program, what was tested, what
@@ -7,6 +7,7 @@
 > - [TT-NN on Windows](windows/README.md#tt-nn) · [TT-LLK on Windows](windows/README.md#tt-llk)
 > - **[What this fork changed](windows/changes.md)** since the fork, and how it works: TT-NN, TT-Train and TT-LLK on Windows,
 >   firmware 19.18, faster matrix products and attention, products in FP32 and FP64 · [한국어](windows/changes.ko.md)
+> - Questions and problems with the Windows port: [open an issue here](https://github.com/SoakLab/tt-metal/issues), not at Tenstorrent.
 >
 > Below is upstream's text for Linux, unchanged.
 

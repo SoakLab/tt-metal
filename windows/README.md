@@ -1,17 +1,17 @@
 # TT-Metalium, TT-NN, TT-LLK and TT-Train on Windows
 
 This branch is the port of [tt-metal](https://github.com/tenstorrent/tt-metal) to **Windows 11, for the
-[tt-wind](https://github.com/luxlith/tt-wind) driver** and Blackhole p100 and p150 cards. A community project, not made or
+[tt-wind](https://github.com/SoakLab/tt-wind) driver** and Blackhole p100 and p150 cards. A community project, not made or
 supported by Tenstorrent. [한국어](README.ko.md)
 
 **[What this fork changed, and how it works](changes.md):** all changes since the fork, for Windows and for speed and
 precision, each explained in detail.
 
 **Packages:** TT-NN, the compiler for the card and TT-Train are in the
-[releases](https://github.com/luxlith/tt-metal/releases), so nothing has to be built for them. Three more ports go with them:
-[TT-Forge](https://github.com/luxlith/tt-forge/tree/windows/windows), which runs models of PyTorch, JAX and ONNX without rewriting them,
-[tt-exalens](https://github.com/luxlith/tt-exalens), a debugger for the card, and
-[TT-Lang](https://github.com/luxlith/tt-lang), for writing your own kernels in Python.
+[releases](https://github.com/SoakLab/tt-metal/releases), so nothing has to be built for them. Three more ports go with them:
+[TT-Forge](https://github.com/SoakLab/tt-forge/tree/windows/windows), which runs models of PyTorch, JAX and ONNX without rewriting them,
+[tt-exalens](https://github.com/SoakLab/tt-exalens), a debugger for the card, and
+[TT-Lang](https://github.com/SoakLab/tt-lang), for writing your own kernels in Python.
 
 | Part | What it is | On Windows |
 |---|---|---|
@@ -37,7 +37,7 @@ The parts are made for each other in exact versions. This port keeps upstream's 
 | Part | Version | Where it is named |
 |---|---|---|
 | Card firmware | 19.18 is the tested one. 19.5 and later leave 120 of the 140 cores of a p150a in use | |
-| Driver | [tt-wind](https://github.com/luxlith/tt-wind) 100.4.8.0, in place of Linux's tt-kmd | |
+| Driver | [tt-wind](https://github.com/SoakLab/tt-wind) 100.4.8.0, in place of Linux's tt-kmd | |
 | tt-umd inside tt-metal | 0.9.13, the version of upstream's tt-metal, with the Windows port | `tt_metal/third_party/umd` |
 | Compiler for the card (sfpi) | 7.88.0 | `tt_metal/sfpi-version` |
 | Python | 3.13, 64 bit | |
@@ -47,7 +47,7 @@ The Python tools around it are a second set, apart from the tt-umd that is built
 | Set | tt-umd | tt-exalens | tt-smi |
 |---|---|---|---|
 | Upstream, for the tests of TT-LLK on Linux | 0.9.12 | 0.4.1 | 6.7.0 |
-| This port | [0.9.17+windows1](https://github.com/luxlith/tt-umd/tree/p100-p150) | [0.4.4+windows1](https://github.com/luxlith/tt-exalens) | from the setup program of tt-wind, needs neither of the two |
+| This port | [0.9.17+windows1](https://github.com/SoakLab/tt-umd/tree/p100-p150) | [0.4.4+windows1](https://github.com/SoakLab/tt-exalens) | from the setup program of tt-wind, needs neither of the two |
 
 tt-exalens 0.4.4 asks for exactly tt-umd 0.9.17, as 0.4.1 asks for 0.9.12. Other pairs do not fit.
 
@@ -65,7 +65,7 @@ Windows package for them.
 **1. Get the source.**
 
 ```bat
-git clone --filter=blob:none -b p150-windows https://github.com/luxlith/tt-metal.git
+git clone --filter=blob:none -b p150-windows https://github.com/SoakLab/tt-metal.git
 cd tt-metal
 git submodule update --init --depth 1 tt_metal/third_party/umd tt_metal/third_party/tracy tt_metal/third_party/tt-cluster-descriptors
 ```
@@ -111,7 +111,7 @@ windows\build_metal.cmd 8 metal_example_add_2_integers_in_compute
 
 ### Install
 
-With the packages `ttnn` and `ttnn-sfpi` of the [releases](https://github.com/luxlith/tt-metal/releases), nothing has to be built. Needed are the
+With the packages `ttnn` and `ttnn-sfpi` of the [releases](https://github.com/SoakLab/tt-metal/releases), nothing has to be built. Needed are the
 driver, Python 3.13 and Microsoft's
 [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) (x64), which most PCs have.
 Put both files into one folder, for example `C:\tt\wheels`:
@@ -183,7 +183,7 @@ set PYTHONUTF8=1
 cd C:\tt\tt-metal\tt_metal\tt-llk\tests\python_tests
 ```
 
-`C:\tt\wheels` is the folder with the two wheels from the [fork of tt-exalens](https://github.com/luxlith/tt-exalens).
+`C:\tt\wheels` is the folder with the two wheels from the [fork of tt-exalens](https://github.com/SoakLab/tt-exalens).
 
 ```bat
 rem compile only, without a card
@@ -253,9 +253,9 @@ rest of TT-NN's functions one by one.
 ## What does not work
 
 - What upstream has for Linux only: the profiler (Tracy), several PCs together, the simulators, some tools.
-- PyTorch models as they are, with this package alone. [TT-Forge for Windows](https://github.com/luxlith/tt-forge/tree/windows/windows)
+- PyTorch models as they are, with this package alone. [TT-Forge for Windows](https://github.com/SoakLab/tt-forge/tree/windows/windows)
   runs them on top of it without rewriting, and
-  [TT-Lang for Windows](https://github.com/luxlith/tt-lang/tree/windows/windows) is for writing your own kernels in Python.
+  [TT-Lang for Windows](https://github.com/SoakLab/tt-lang/tree/windows/windows) is for writing your own kernels in Python.
 - Tests of TT-LLK:
   - `test_deepseek_moe_gate.py` does not compile. One of its headers includes another one with seven times `../`, and the
     path becomes longer than 260 characters, wherever the folder is.
@@ -274,6 +274,11 @@ rest of TT-NN's functions one by one.
 | Wrong results after changing between an older and a newer tt-metal | Run `ttwind-info reset`. Each closes other ways into the memory of the card, and they stay closed until a reset |
 | The program waits and does nothing | Another program has the card. `tt-smi` shows which one |
 | The card does not answer | `ttwind-info status` and `ttwind-info check` say what the driver sees. `ttwind-info reset` starts the card again |
+
+## Questions and problems
+
+Please [open an issue](https://github.com/SoakLab/tt-metal/issues) in this repository, in English or Korean. Tenstorrent does not support this port. It helps to give
+the command, the whole error text and the versions of Windows, of the driver and of the packages.
 
 ## Where it comes from, and licences
 

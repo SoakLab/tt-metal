@@ -18,7 +18,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 VERSION = "0.81.0.dev20261017+windows2"
 SFPI = re.search(r"^sfpi_version='([\d.]+)'", (ROOT / "tt_metal/sfpi-version").read_text(), re.M).group(1) + "+windows1"
 PYTHON = f"cp{sys.version_info[0]}{sys.version_info[1]}"
-SOURCE = "https://github.com/luxlith/tt-metal/tree/p150-windows"
+SOURCE = "https://github.com/SoakLab/tt-metal/tree/p150-windows"
 # Of the libraries that CMake gets, these are for tests and tools and not in the extension module.
 NOT_LINKED = {"GTest", "benchmark", "cxxopts"}
 # Windows refuses longer paths. This leaves 90 characters for the folder of the Python environment.

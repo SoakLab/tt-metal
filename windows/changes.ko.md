@@ -71,7 +71,7 @@
 
 *만든 것*(`ttnn/ttnn/precise.py`). `ttnn.matmul`은 두세 자리까지 맞습니다. `ttnn.precise.matmul`은 일반 프로세서와 비슷하게 정확합니다. FP32, BF16, BFP8, BFP4 텐서를 받아 카드 메모리의 FP32 타일로 바꾸고, 타일이 다 차도록 0을 채워 곱한 뒤 FP32 텐서를 돌려줍니다. 크기에 상관없이 FP16, FP32, FP64 NumPy 행렬도 받습니다. `to_device`를 쓰면 행렬이 카드에 머뭅니다. FP64도 비트 그대로 머뭅니다.
 
-곱셈은 [tt-winblas](https://github.com/luxlith/tt-winblas)가 합니다. FP32와 FP64 숫자는 6비트 조각으로 잘라 행렬 장치가 오차 없이 곱하게 하고, 합계를 정확하게 모읍니다. FP16은 자르지 않고 곱하고, 행렬 장치가 무시하는 끝 비트만 따로 곱합니다. 오차는 일반 프로세서의 최대 세 배쯤입니다. [자세한 방법](https://github.com/luxlith/tt-winblas/blob/main/docs/ko/details.md)에 모든 내용과 많은 변형이 있고, TT-NN과 TT-Metalium에서 쓰는 방식은 그 15번에 있습니다.
+곱셈은 [tt-winblas](https://github.com/SoakLab/tt-winblas)가 합니다. FP32와 FP64 숫자는 6비트 조각으로 잘라 행렬 장치가 오차 없이 곱하게 하고, 합계를 정확하게 모읍니다. FP16은 자르지 않고 곱하고, 행렬 장치가 무시하는 끝 비트만 따로 곱합니다. 오차는 일반 프로세서의 최대 세 배쯤입니다. [자세한 방법](https://github.com/SoakLab/tt-winblas/blob/main/docs/ko/details.md)에 모든 내용과 많은 변형이 있고, TT-NN과 TT-Metalium에서 쓰는 방식은 그 15번에 있습니다.
 
 *설명만 한 것*: 같은 방법을 `ttnn.matmul`, `ttnn.linear`, 합계 내기, 합성곱, 통계 안에 넣고, 조각 수를 계산 충실도(math fidelity) 옆의 설정으로 두기. 코어 메모리에 놓인 행렬, 여러 행렬 묶음, 여러 장의 카드에도 쓰기.
 

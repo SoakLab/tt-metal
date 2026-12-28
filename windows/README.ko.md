@@ -1,16 +1,16 @@
 # 윈도우용 TT-Metalium, TT-NN, TT-LLK, TT-Train
 
 이 가지는 [tt-metal](https://github.com/tenstorrent/tt-metal)을 **윈도우 11로 옮긴 것이고,
-[tt-wind](https://github.com/luxlith/tt-wind) 드라이버와 함께** Blackhole p100, p150 카드를 씁니다. 개인이 만드는
+[tt-wind](https://github.com/SoakLab/tt-wind) 드라이버와 함께** Blackhole p100, p150 카드를 씁니다. 개인이 만드는
 프로젝트이며 Tenstorrent가 만들거나 지원하지 않습니다. [English](README.md)
 
 **[이 포크에서 바꾼 것과 동작 방식](changes.ko.md):** 포크한 뒤에 윈도우, 속도, 정확도를 위해 바꾼 것을 모두 적고 하나하나
 자세히 설명했습니다.
 
-**설치 꾸러미:** TT-NN, 카드용 컴파일러, TT-Train은 [배포 페이지](https://github.com/luxlith/tt-metal/releases)에 있어서 빌드하지
+**설치 꾸러미:** TT-NN, 카드용 컴파일러, TT-Train은 [배포 페이지](https://github.com/SoakLab/tt-metal/releases)에 있어서 빌드하지
 않아도 됩니다. 함께 쓰는 윈도우용 포트가 세 개 더 있습니다. PyTorch, JAX, ONNX 모델을 고쳐 쓰지 않고 돌리는
-[TT-Forge](https://github.com/luxlith/tt-forge/blob/windows/windows/README.ko.md), 카드 점검 도구
-[tt-exalens](https://github.com/luxlith/tt-exalens), 커널을 파이썬으로 직접 쓰는 [TT-Lang](https://github.com/luxlith/tt-lang)입니다.
+[TT-Forge](https://github.com/SoakLab/tt-forge/blob/windows/windows/README.ko.md), 카드 점검 도구
+[tt-exalens](https://github.com/SoakLab/tt-exalens), 커널을 파이썬으로 직접 쓰는 [TT-Lang](https://github.com/SoakLab/tt-lang)입니다.
 
 | 부분 | 무엇인가 | 윈도우에서 |
 |---|---|---|
@@ -36,7 +36,7 @@
 | 부품 | 버전 | 어디에 적혀 있나 |
 |---|---|---|
 | 카드 펌웨어 | 19.18에서 시험했습니다. 19.5부터는 p150a의 코어 140개 중 120개를 씁니다 | |
-| 드라이버 | [tt-wind](https://github.com/luxlith/tt-wind) 100.4.8.0. 리눅스의 tt-kmd 자리를 맡습니다 | |
+| 드라이버 | [tt-wind](https://github.com/SoakLab/tt-wind) 100.4.8.0. 리눅스의 tt-kmd 자리를 맡습니다 | |
 | tt-metal 안에 든 tt-umd | 0.9.13. 원본 tt-metal이 정한 버전을 윈도우로 옮긴 것입니다 | `tt_metal/third_party/umd` |
 | 카드용 컴파일러(sfpi) | 7.88.0 | `tt_metal/sfpi-version` |
 | 파이썬 | 3.13, 64비트 | |
@@ -46,7 +46,7 @@
 | 묶음 | tt-umd | tt-exalens | tt-smi |
 |---|---|---|---|
 | 원본(리눅스에서 TT-LLK 시험) | 0.9.12 | 0.4.1 | 6.7.0 |
-| 이 포트 | [0.9.17+windows1](https://github.com/luxlith/tt-umd/tree/p100-p150) | [0.4.4+windows1](https://github.com/luxlith/tt-exalens) | tt-wind 설치 프로그램에 들어 있고, 앞의 둘이 필요 없습니다 |
+| 이 포트 | [0.9.17+windows1](https://github.com/SoakLab/tt-umd/tree/p100-p150) | [0.4.4+windows1](https://github.com/SoakLab/tt-exalens) | tt-wind 설치 프로그램에 들어 있고, 앞의 둘이 필요 없습니다 |
 
 tt-exalens 0.4.4는 정확히 tt-umd 0.9.17을 요구합니다(0.4.1이 0.9.12를 요구하는 것과 같습니다). 다르게 섞으면 맞지 않습니다.
 
@@ -63,7 +63,7 @@ tt-exalens 0.4.4는 정확히 tt-umd 0.9.17을 요구합니다(0.4.1이 0.9.12�
 **1. 소스 받기**
 
 ```bat
-git clone --filter=blob:none -b p150-windows https://github.com/luxlith/tt-metal.git
+git clone --filter=blob:none -b p150-windows https://github.com/SoakLab/tt-metal.git
 cd tt-metal
 git submodule update --init --depth 1 tt_metal/third_party/umd tt_metal/third_party/tracy tt_metal/third_party/tt-cluster-descriptors
 ```
@@ -107,7 +107,7 @@ windows\build_metal.cmd 8 metal_example_add_2_integers_in_compute
 
 ### 설치해서 쓰기
 
-[배포 페이지](https://github.com/luxlith/tt-metal/releases)의 설치 꾸러미 `ttnn`과 `ttnn-sfpi`가 있으면 아무것도 빌드하지 않아도 됩니다. 드라이버,
+[배포 페이지](https://github.com/SoakLab/tt-metal/releases)의 설치 꾸러미 `ttnn`과 `ttnn-sfpi`가 있으면 아무것도 빌드하지 않아도 됩니다. 드라이버,
 파이썬 3.13, 마이크로소프트의
 [Visual C++ 재배포 패키지](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)(x64, 대부분의 PC에 이미 있음)가
 필요합니다. 두 파일을 한 폴더에 두세요. 예: `C:\tt\wheels`
@@ -179,7 +179,7 @@ set PYTHONUTF8=1
 cd C:\tt\tt-metal\tt_metal\tt-llk\tests\python_tests
 ```
 
-`C:\tt\wheels`는 [tt-exalens 포크](https://github.com/luxlith/tt-exalens)에서 받은 설치 꾸러미 두 개를 둔 폴더입니다.
+`C:\tt\wheels`는 [tt-exalens 포크](https://github.com/SoakLab/tt-exalens)에서 받은 설치 꾸러미 두 개를 둔 폴더입니다.
 
 ```bat
 rem 카드 없이 컴파일만
@@ -247,9 +247,9 @@ TT-LLK 시험은 모두 264,342개이고, 2,334개는 그 일부를 뽑은 것�
 ## 안 되는 것
 
 - 원본에도 리눅스용만 있는 것: 성능 분석기(Tracy), PC 여러 대를 묶어 쓰기, 시뮬레이터, 일부 도구.
-- 이 꾸러미만으로 PyTorch 모델을 그대로 돌리는 것. 이 위에 [윈도우용 TT-Forge](https://github.com/luxlith/tt-forge/blob/windows/windows/README.ko.md)를
+- 이 꾸러미만으로 PyTorch 모델을 그대로 돌리는 것. 이 위에 [윈도우용 TT-Forge](https://github.com/SoakLab/tt-forge/blob/windows/windows/README.ko.md)를
   깔면 모델을 고치지 않고 돌릴 수 있습니다. 커널을 파이썬으로 직접 쓰려면
-  [윈도우용 TT-Lang](https://github.com/luxlith/tt-lang/blob/windows/windows/README.ko.md)을 씁니다.
+  [윈도우용 TT-Lang](https://github.com/SoakLab/tt-lang/blob/windows/windows/README.ko.md)을 씁니다.
 - TT-LLK 시험 가운데:
   - `test_deepseek_moe_gate.py`는 컴파일되지 않습니다. 헤더 하나가 `../`를 일곱 번 붙여 다른 헤더를 부르는데, 폴더를 어디에 두어도
     그 경로가 260자를 넘습니다.
@@ -267,6 +267,11 @@ TT-LLK 시험은 모두 264,342개이고, 2,334개는 그 일부를 뽑은 것�
 | tt-metal을 옛 판과 새 판 사이에서 바꾼 뒤 답이 틀림 | `ttwind-info reset`을 실행하세요. 두 판은 카드 메모리로 가는 통로를 서로 다르게 닫고, 닫힌 통로는 다시 시작해야 열립니다 |
 | 프로그램이 아무것도 안 하고 기다림 | 다른 프로그램이 카드를 쓰고 있습니다. `tt-smi`가 어느 프로그램인지 보여 줍니다 |
 | 카드가 대답하지 않음 | `ttwind-info status`와 `ttwind-info check`로 드라이버가 보는 상태를 확인하고, `ttwind-info reset`으로 카드를 다시 시작하세요 |
+
+## 묻거나 알리기
+
+이 저장소의 [이슈](https://github.com/SoakLab/tt-metal/issues)에 한국어나 영어로 남겨 주세요. Tenstorrent는 이 윈도우판을 지원하지 않습니다. 실행한 명령, 오류 글 전체,
+윈도우와 드라이버와 꾸러미의 버전을 함께 적어 주시면 도움이 됩니다.
 
 ## 출처와 라이선스
 

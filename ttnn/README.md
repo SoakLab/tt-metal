@@ -1,5 +1,5 @@
 > [!IMPORTANT]
-> **This branch has TT-NN for Windows 11, on the [tt-wind](https://github.com/luxlith/tt-wind) driver.** How to build it, the
+> **This branch has TT-NN for Windows 11, on the [tt-wind](https://github.com/SoakLab/tt-wind) driver.** How to build it, the
 > first program, what was tested and what does not work: [TT-NN on Windows](../windows/README.md#tt-nn) ·
 > [한국어 안내](../windows/README.ko.md#tt-nn). `pip install ttnn` is for Linux only. Below is upstream's text, unchanged.
 
