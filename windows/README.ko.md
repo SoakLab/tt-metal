@@ -7,8 +7,10 @@
 **[이 포크에서 바꾼 것과 동작 방식](changes.ko.md):** 포크한 뒤에 윈도우, 속도, 정확도를 위해 바꾼 것을 모두 적고 하나하나
 자세히 설명했습니다.
 
-**아직 공개하지 않은 것:** 윈도우용 TT-NN과 SFPI의 설치 꾸러미, tt-exalens와 TT-Forge와 TT-Lang의 윈도우용 포트.
-곧 이어서 올립니다. 그때까지 이것들을 가리키는 링크는 열리지 않고, TT-NN은 직접 빌드해야 합니다.
+**설치 꾸러미:** TT-NN, 카드용 컴파일러, TT-Train은 [배포 페이지](https://github.com/luxlith/tt-metal/releases)에 있어서 빌드하지
+않아도 됩니다. 함께 쓰는 윈도우용 포트가 두 개 더 있습니다. 카드 점검 도구
+[tt-exalens](https://github.com/luxlith/tt-exalens)와, 커널을 파이썬으로 직접 쓰는 [TT-Lang](https://github.com/luxlith/tt-lang)입니다.
+TT-Forge는 아직 올리지 않았고, 그때까지 그 링크는 열리지 않습니다.
 
 | 부분 | 무엇인가 | 윈도우에서 |
 |---|---|---|

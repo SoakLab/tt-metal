@@ -7,8 +7,11 @@ supported by Tenstorrent. [한국어](README.ko.md)
 **[What this fork changed, and how it works](changes.md):** all changes since the fork, for Windows and for speed and
 precision, each explained in detail.
 
-**Not published yet:** the packages of TT-NN and SFPI for Windows, and the ports of tt-exalens, TT-Forge and TT-Lang. They
-follow soon; until then the links to them lead nowhere, and TT-NN has to be built.
+**Packages:** TT-NN, the compiler for the card and TT-Train are in the
+[releases](https://github.com/luxlith/tt-metal/releases), so nothing has to be built for them. Two more ports go with them:
+[tt-exalens](https://github.com/luxlith/tt-exalens), a debugger for the card, and
+[TT-Lang](https://github.com/luxlith/tt-lang), for writing your own kernels in Python. The port of TT-Forge is not published
+yet; until then the link to it leads nowhere.
 
 | Part | What it is | On Windows |
 |---|---|---|
