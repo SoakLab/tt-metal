@@ -52,7 +52,7 @@ compiler() {
         --with-bugurl=unsupported LDFLAGS="-static" CFLAGS="-O2" CXXFLAGS="-O2"
     # configure cannot ask a linker for Windows whether it takes plugins and says no; ours does (2 = always use it).
     make -j"$J" MAKEINFO=true configure-gcc
-    sed -i 's/define HAVE_LTO_PLUGIN 0/define HAVE_LTO_PLUGIN 2/' gcc/auto-host.h
+    ! grep -q 'define HAVE_LTO_PLUGIN 0' gcc/auto-host.h || sed -i 's/define HAVE_LTO_PLUGIN 0/define HAVE_LTO_PLUGIN 2/' gcc/auto-host.h
     # The self-tests forget the -mcpu option that this compiler requires, so mark them as done.
     make -j"$J" MAKEINFO=true all-host || { touch gcc/s-selftest-c gcc/s-selftest-c++ gcc/s-selftest-lto; make -j"$J" MAKEINFO=true all-host; }
     make install-host MAKEINFO=true

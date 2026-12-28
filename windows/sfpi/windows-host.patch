@@ -66,3 +66,73 @@ diff --git a/binutils/include/same-inode.h b/binutils/include/same-inode.h
       && (a).st_ino == (b).st_ino && (a).st_dev == (b).st_dev)
  # else
  #  define SAME_INODE(a, b)    \
+diff --git a/gcc/libcpp/files.cc b/gcc/libcpp/files.cc
+--- a/gcc/libcpp/files.cc
++++ b/gcc/libcpp/files.cc
+@@ -22,6 +22,11 @@
+ 
+ #include "config.h"
+ #include "system.h"
++#if defined(_WIN32) && !defined(__CYGWIN__)
++#define WIN32_LEAN_AND_MEAN
++#define NOMINMAX
++#include <windows.h>
++#endif
+ #include "cpplib.h"
+ #include "internal.h"
+ #include "mkdeps.h"
+@@ -168,6 +173,43 @@
+ /* Number of entries to put in a cpp_file_hash_entry pool.  */
+ #define FILE_HASH_POOL_SIZE 127
+ 
++#if defined(_WIN32) && !defined(__CYGWIN__)
++/* Windows refuses names of 260 characters and more, and counts each "dir/../"
++   and the current directory in them too (PR preprocessor/61922).  */
++static bool
++name_too_long (const char *path)
++{
++  static size_t dir = GetCurrentDirectoryW (0, NULL);
++  return strlen (path) + (IS_ABSOLUTE_PATH (path) ? 0 : dir) >= 260;
++}
++
++/* Open such a file by its full name in the form that has no limit.  */
++static int
++open_long_name (const char *path, int flags)
++{
++  int n = MultiByteToWideChar (CP_ACP, 0, path, -1, NULL, 0);
++  if (n <= 0)
++    {
++      errno = ENOENT;
++      return -1;
++    }
++  wchar_t *name = XNEWVEC (wchar_t, n);
++  MultiByteToWideChar (CP_ACP, 0, path, -1, name, n);
++  DWORD size = GetFullPathNameW (name, 0, NULL, NULL);
++  wchar_t *full = XNEWVEC (wchar_t, size + 5);
++  wcscpy (full, L"\\\\?\\");
++  DWORD len = GetFullPathNameW (name, size, full + 4, NULL);
++  int fd = -1;
++  errno = ENOENT;
++  if (len > 0 && len < size)
++    /* A name that starts with two backslashes is on another computer.  */
++    fd = _wopen (full[4] == L'\\' ? full + 4 : full, flags);
++  XDELETEVEC (full);
++  XDELETEVEC (name);
++  return fd;
++}
++#endif
++
+ /* A file hash entry pool.  We allocate cpp_file_hash_entry object from
+    one of these.  */
+ struct file_hash_entry_pool
+@@ -242,6 +284,10 @@
+     }
+   else
+     file->fd = open (file->path, O_RDONLY | O_NOCTTY | O_BINARY, 0666);
++#if defined(_WIN32) && !defined(__CYGWIN__)
++  if (file->fd == -1 && name_too_long (file->path))
++    file->fd = open_long_name (file->path, O_RDONLY | O_BINARY);
++#endif
+ 
+   if (file->fd != -1)
+     {
