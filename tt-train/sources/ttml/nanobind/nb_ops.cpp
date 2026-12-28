@@ -472,7 +472,7 @@ void py_module(nb::module_& m) {
                const autograd::TensorPtr& value,
                const std::optional<autograd::TensorPtr>& mask,
                bool is_causal) -> autograd::TensorPtr {
-                return ttml::ops::scaled_dot_product_attention(query, key, value, mask, 0.0F, is_causal);
+                return ttml::ops::scaled_dot_product_attention(query, key, value, mask, 0.0F, /* gate */ std::nullopt, is_causal);
             },
             nb::arg("query"),
             nb::arg("key"),
@@ -492,7 +492,8 @@ void py_module(nb::module_& m) {
                 if (mask.has_value()) {
                     mask_ptr = autograd::create_tensor(mask.value(), false);
                 }
-                return ttml::ops::scaled_dot_product_attention(query, key, value, mask_ptr, 0.0F, is_causal);
+                return ttml::ops::scaled_dot_product_attention(
+                    query, key, value, mask_ptr, 0.0F, /* gate */ std::nullopt, is_causal);
             },
             nb::arg("query"),
             nb::arg("key"),

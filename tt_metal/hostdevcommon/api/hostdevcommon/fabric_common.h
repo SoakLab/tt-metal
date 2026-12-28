@@ -409,20 +409,20 @@ private:
     static constexpr uint32_t LOW_2_BITS_OF_EACH_BYTE = 0x03030303u;
 
     // Given one cardinal code per byte, shift the bits to NORTH/SOUTH on Y or swap them to WEST/EAST on X.
-    __attribute__((always_inline)) static constexpr uint32_t widen_directions(Fabric2DAxis axis, uint32_t codes) {
+    TT_HOSTDEV_ALWAYS_INLINE static constexpr uint32_t widen_directions(Fabric2DAxis axis, uint32_t codes) {
         return axis == Fabric2DAxis::Y ? codes << 2 : ((codes << 1) | (codes >> 1)) & LOW_2_BITS_OF_EACH_BYTE;
     }
 
     // Move code i (bits 2i..2i+1) into the low two bits of byte i.
     //   row byte  dd cc bb aa  ->  word  000000dd 000000cc 000000bb 000000aa   (aa is code 0)
-    __attribute__((always_inline)) static constexpr uint32_t one_code_per_byte(uint32_t row_byte) {
+    TT_HOSTDEV_ALWAYS_INLINE static constexpr uint32_t one_code_per_byte(uint32_t row_byte) {
         return (row_byte | row_byte << 6 | row_byte << 12 | row_byte << 18) & LOW_2_BITS_OF_EACH_BYTE;
     }
 
 public:
     // Code i of a packed row byte (bits 2i..2i+1) becomes action byte i of the result, as widen gives it. Z codes (11)
     // are cleared before the cardinal codes widen, then become ACTION_Z when z_widens (the axis has express links).
-    __attribute__((always_inline)) static constexpr uint32_t widen_packed_byte(
+    TT_HOSTDEV_ALWAYS_INLINE static constexpr uint32_t widen_packed_byte(
         Fabric2DAxis axis, uint8_t packed, bool z_widens) {
         const uint32_t codes = one_code_per_byte(packed);
         const uint32_t is_z = codes & (codes >> 1) & LOW_BIT_OF_EACH_BYTE;
@@ -727,7 +727,7 @@ struct Fabric2DRoutingConfig {
     }
 
     // Routing2DCodec::widen_packed_byte with this build's express policy, as widen above.
-    __attribute__((always_inline)) static constexpr uint32_t widen_packed_byte(Fabric2DAxis axis, uint8_t packed) {
+    TT_HOSTDEV_ALWAYS_INLINE static constexpr uint32_t widen_packed_byte(Fabric2DAxis axis, uint8_t packed) {
         return Routing2DCodec::widen_packed_byte(axis, packed, express_on(axis));
     }
 };
@@ -1068,7 +1068,7 @@ namespace routing_encoding {
 struct Unicast1DRoute {
     uint32_t num_hops;
 
-    __attribute__((always_inline)) constexpr uint32_t word(uint32_t w) const {
+    TT_HOSTDEV_ALWAYS_INLINE constexpr uint32_t word(uint32_t w) const {
         using LowLatencyFields = RoutingFieldsConstants::LowLatency;
         // The word of a route that writes at the word's last hop: WRITE_ONLY in the top field, FORWARD_ONLY below.
         constexpr uint32_t WRITES_AT_LAST_HOP =
@@ -1104,7 +1104,7 @@ struct Multicast1DRoute {
     uint32_t start_hop;
     uint32_t range_hops;
 
-    __attribute__((always_inline)) constexpr uint32_t word(uint32_t w) const {
+    TT_HOSTDEV_ALWAYS_INLINE constexpr uint32_t word(uint32_t w) const {
         using LowLatencyFields = RoutingFieldsConstants::LowLatency;
         // Hops count from 0 here (start_hop counts from 1); signed, since last_hop is negative for an empty route. The
         // fields by hop:
@@ -1138,18 +1138,18 @@ struct Multicast1DRoute {
 
 private:
     // How many hops of the word starting at hop word_first lie before `hop` (hop >= word_first): 0 .. 16.
-    __attribute__((always_inline)) static constexpr uint32_t hops_before(int hop, int word_first) {
+    TT_HOSTDEV_ALWAYS_INLINE static constexpr uint32_t hops_before(int hop, int word_first) {
         const uint32_t n = static_cast<uint32_t>(hop - word_first);
         return n < RoutingFieldsConstants::LowLatency::BASE_HOPS ? n : RoutingFieldsConstants::LowLatency::BASE_HOPS;
     }
     // The low bit of field n (0 .. 16), WRITE_ONLY there; 0 for n == 16, the field after the word. Two shifts by n,
     // FIELD_WIDTH * n in all, so that each stays below 32.
-    __attribute__((always_inline)) static constexpr uint32_t low_bit_of_field(uint32_t n) {
+    TT_HOSTDEV_ALWAYS_INLINE static constexpr uint32_t low_bit_of_field(uint32_t n) {
         static_assert(RoutingFieldsConstants::LowLatency::FIELD_WIDTH == 2);
         return 1u << n << n;
     }
     // Both bits of fields 0 .. n - 1 (n = 0 .. 16).
-    __attribute__((always_inline)) static constexpr uint32_t fields_below(uint32_t n) {
+    TT_HOSTDEV_ALWAYS_INLINE static constexpr uint32_t fields_below(uint32_t n) {
         return low_bit_of_field(n) - 1u;
     }
 };

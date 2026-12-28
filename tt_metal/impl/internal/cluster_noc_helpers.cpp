@@ -4,8 +4,10 @@
 
 #include "internal/cluster_noc_helpers.hpp"
 
+#ifndef _WIN32
 #include <sys/mman.h>
 #include <unistd.h>
+#endif
 
 #include <cerrno>
 #include <cstring>
@@ -132,6 +134,9 @@ DramBankDmabuf::DramBankDmabuf(
         cluster.get_target_device_type() == tt::TargetDevice::Silicon,
         "Exporting a DRAM bank as a dma-buf requires a silicon device");
 
+#ifdef _WIN32
+    TT_THROW("Exporting a DRAM bank as a dma-buf is a Linux feature; it does not exist on Windows");
+#else
     // Use the same NOC and per-view address offset as Cluster::read_dram_vec and write_dram_vec.
     const auto dram_view_id = static_cast<int>(bank_id);
     const auto dram_core = soc_descriptor.get_preferred_worker_core_for_dram_view(dram_view_id, NOC::NOC_0);
@@ -155,6 +160,7 @@ DramBankDmabuf::DramBankDmabuf(
     fd_ = dmabuf_fd;
     address_ = reinterpret_cast<std::uint64_t>(reserved_address);
     size_ = bank_size;
+#endif
 }
 
 DramBankDmabuf::~DramBankDmabuf() { close(); }
@@ -163,8 +169,10 @@ void DramBankDmabuf::close() {
     if (fd_ == -1) {
         return;
     }
+#ifndef _WIN32
     ::close(fd_);
     munmap(reinterpret_cast<void*>(address_), size_);
+#endif
     fd_ = -1;
 }
 

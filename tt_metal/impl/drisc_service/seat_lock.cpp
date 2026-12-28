@@ -4,12 +4,32 @@
 
 #include "impl/drisc_service/seat_lock.hpp"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#undef IGNORE  // winbase.h macro; collides with umd TopologyDiscoveryOptions::Action::IGNORE
+
+#include <fcntl.h>
+#include <io.h>
+#include <share.h>
+#include <sys/stat.h>
+
+#include <filesystem>
+#else
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 #include <cerrno>
+#include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <thread>
@@ -21,6 +41,82 @@
 namespace tt::tt_metal::internal::drisc_service {
 
 namespace {
+
+#ifdef _WIN32
+
+// Windows has no flock and no POSIX file modes. The files live in the user's own temporary folder, so the seats keep
+// the processes of one user apart; the driver keeps other users off a card that is in use.
+constexpr int LOCK_SH = 1;
+constexpr int LOCK_EX = 2;
+constexpr int LOCK_NB = 4;
+
+int close(int fd) { return ::_close(fd); }
+
+std::string seat_file(const SeatId& seat, const char* ext) {
+    const char* env = std::getenv("TT_DRISC_SEAT_LOCK_DIR");
+    const std::filesystem::path dir = (env != nullptr && *env != '\0')
+                                          ? std::filesystem::path(env)
+                                          : std::filesystem::temp_directory_path() / "tt-drisc-seats";
+    std::error_code error;
+    std::filesystem::create_directories(dir, error);
+    TT_FATAL(
+        !error,
+        "drisc_service: cannot create seat lock dir {} ({}); set TT_DRISC_SEAT_LOCK_DIR to a writable directory",
+        dir.string(),
+        error.message());
+    return (dir / fmt::format("seat-{}-{}-{}.{}", seat.asic_id, seat.noc0_x, seat.noc0_y, ext)).string();
+}
+
+// `flags` says how the caller uses the file; opened for both, one mode serves every use.
+int open_seat_file(const std::string& path, int /*flags*/) {
+    int fd = -1;
+    const int error = ::_sopen_s(
+        &fd, path.c_str(), _O_RDWR | _O_CREAT | _O_BINARY | _O_NOINHERIT, _SH_DENYNO, _S_IREAD | _S_IWRITE);
+    TT_FATAL(error == 0, "drisc_service: cannot open seat file {} ({})", path, std::strerror(error));
+    return fd;
+}
+
+// The locked byte lies past the end of the file, so a lock never blocks reading or writing what the file holds.
+OVERLAPPED locked_byte() {
+    OVERLAPPED at{};
+    at.OffsetHigh = 1;
+    return at;
+}
+
+// flock for one handle: 0, or -1 with errno EWOULDBLOCK on contention. LOCK_SH on a handle that holds LOCK_EX turns the
+// lock into a shared one. Windows lets the owner add the shared lock first, and the next unlock drops the exclusive
+// one, so nobody can take the file in between.
+int flock(int fd, int operation) {
+    const auto file = reinterpret_cast<HANDLE>(::_get_osfhandle(fd));
+    OVERLAPPED at = locked_byte();
+    const DWORD exclusive = (operation & LOCK_EX) != 0 ? LOCKFILE_EXCLUSIVE_LOCK : 0;
+    if (::LockFileEx(file, LOCKFILE_FAIL_IMMEDIATELY | exclusive, 0, 1, 0, &at) != 0) {
+        return 0;
+    }
+    const DWORD error = ::GetLastError();
+    errno = (error == ERROR_LOCK_VIOLATION || error == ERROR_IO_PENDING) ? EWOULDBLOCK : EIO;
+    return -1;
+}
+
+int downgrade_to_shared(int fd) {
+    if (flock(fd, LOCK_SH | LOCK_NB) != 0) {
+        return -1;
+    }
+    OVERLAPPED at = locked_byte();
+    return ::UnlockFileEx(reinterpret_cast<HANDLE>(::_get_osfhandle(fd)), 0, 1, 0, &at) != 0 ? 0 : -1;
+}
+
+using ssize_t = std::ptrdiff_t;
+
+ssize_t pread(int fd, void* data, size_t size, long offset) {
+    return ::_lseek(fd, offset, SEEK_SET) < 0 ? -1 : ::_read(fd, data, static_cast<unsigned>(size));
+}
+
+ssize_t pwrite(int fd, const void* data, size_t size, long offset) {
+    return ::_lseek(fd, offset, SEEK_SET) < 0 ? -1 : ::_write(fd, data, static_cast<unsigned>(size));
+}
+
+#else
 
 // Creates `dir` with mode 01777 when missing. Shared between users, it gets its mode from chmod after it is created:
 // chmod ignores the umask, and changing the umask instead would change it for every thread of the process. A process
@@ -79,13 +175,17 @@ int open_seat_file(const std::string& path, int flags) {
     }
 }
 
+int downgrade_to_shared(int fd) { return ::flock(fd, LOCK_SH | LOCK_NB); }
+
+#endif
+
 // An open seat file, closed (dropping any flock taken through it) unless release()d.
 class SeatFile {
 public:
     explicit SeatFile(const std::string& path, int flags) : fd_(open_seat_file(path, flags)) {}
     ~SeatFile() {
         if (fd_ >= 0) {
-            ::close(fd_);
+            close(fd_);
         }
     }
     SeatFile(const SeatFile&) = delete;
@@ -99,7 +199,7 @@ private:
 
 // False on contention.
 bool try_flock(int fd, int operation, const std::string& path) {
-    if (::flock(fd, operation | LOCK_NB) == 0) {
+    if (flock(fd, operation | LOCK_NB) == 0) {
         return true;
     }
     TT_FATAL(errno == EWOULDBLOCK, "drisc_service: cannot lock seat file {} ({})", path, std::strerror(errno));
@@ -140,9 +240,9 @@ void SeatLock::share() {
     if (kind_ == Kind::shared_client) {
         return;
     }
-    if (::flock(fd_, LOCK_SH | LOCK_NB) != 0) {
+    if (downgrade_to_shared(fd_) != 0) {
         const int err = errno;
-        ::close(fd_);
+        close(fd_);
         fd_ = -1;
         TT_THROW("drisc_service: lost the DRISC seat to an exclusive owner while sharing it ({})", std::strerror(err));
     }
@@ -151,7 +251,7 @@ void SeatLock::share() {
 
 SeatLock::~SeatLock() {
     if (fd_ >= 0) {
-        ::close(fd_);
+        close(fd_);
     }
 }
 
@@ -160,7 +260,7 @@ SeatLock::SeatLock(SeatLock&& other) noexcept : fd_(std::exchange(other.fd_, -1)
 SeatLock& SeatLock::operator=(SeatLock&& other) noexcept {
     if (this != &other) {
         if (fd_ >= 0) {
-            ::close(fd_);
+            close(fd_);
         }
         fd_ = std::exchange(other.fd_, -1);
         kind_ = other.kind_;
@@ -181,16 +281,16 @@ SeatGate::SeatGate(const SeatId& seat, std::chrono::milliseconds timeout) : gen_
     fd_ = file.release();
 }
 
-SeatGate::~SeatGate() { ::close(fd_); }
+SeatGate::~SeatGate() { close(fd_); }
 
 uint32_t SeatGate::next_gen(uint32_t max) {
     const int fd = open_seat_file(gen_path_, O_RDWR);
     uint32_t last = 0;
-    const ssize_t got = ::pread(fd, &last, sizeof(last), 0);
+    const ssize_t got = pread(fd, &last, sizeof(last), 0);
     const uint32_t gen = (got == sizeof(last) && last < max) ? last + 1 : 1;
-    const ssize_t put = got < 0 ? -1 : ::pwrite(fd, &gen, sizeof(gen), 0);
+    const ssize_t put = got < 0 ? -1 : pwrite(fd, &gen, sizeof(gen), 0);
     const int err = errno;
-    ::close(fd);
+    close(fd);
     TT_FATAL(put == sizeof(gen), "drisc_service: cannot update seat file {} ({})", gen_path_, std::strerror(err));
     return gen;
 }

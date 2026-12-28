@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <vector>
-#include <sys/types.h>
 
 namespace tt::tt_metal::allocator {
 
@@ -126,7 +125,7 @@ std::optional<DeviceAddr> first_fit(const std::vector<AddressRange>& ranges, Dev
         }
         return std::nullopt;
     }
-    for (ssize_t i = static_cast<ssize_t>(ranges.size()) - 1; i >= 0; --i) {
+    for (std::ptrdiff_t i = static_cast<std::ptrdiff_t>(ranges.size()) - 1; i >= 0; --i) {
         const auto& range = ranges[static_cast<size_t>(i)];
         if (range.second - range.first >= size) {
             return range.second - size;

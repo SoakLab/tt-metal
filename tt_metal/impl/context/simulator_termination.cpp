@@ -4,6 +4,21 @@
 
 #include "simulator_termination.hpp"
 
+#ifdef _WIN32
+
+// The simulator backend is left out of Windows builds, so there is no session to release.
+namespace tt::tt_metal {
+
+void install_simulator_termination_handler() {}
+
+void install_simulator_exit_guard() {}
+
+bool release_simulator_session(int /*exit_code*/, const char* /*reason*/) { return false; }
+
+}  // namespace tt::tt_metal
+
+#else
+
 #include <atomic>
 #include <cerrno>
 #include <csignal>
@@ -332,3 +347,5 @@ bool release_simulator_session(int exit_code, const char* reason) {
 }
 
 }  // namespace tt::tt_metal
+
+#endif  // _WIN32

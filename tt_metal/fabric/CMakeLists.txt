@@ -123,5 +123,8 @@ install(
 
 add_subdirectory(experimental/x280)
 add_subdirectory(debug/visualizer/common)
-add_subdirectory(debug/visualizer/capture)
-add_subdirectory(debug/visualizer/decode)
+if(NOT WIN32)
+    # Tools that show the links between several cards; they map files with mmap.
+    add_subdirectory(debug/visualizer/capture)
+    add_subdirectory(debug/visualizer/decode)
+endif()

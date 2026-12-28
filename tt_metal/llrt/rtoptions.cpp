@@ -24,7 +24,9 @@
 #include <thread>
 #include <unordered_set>
 #include <utility>
+#ifndef _WIN32
 #include <sched.h>
+#endif
 #include <enchantum/enchantum.hpp>
 #include <tt_stl/assert.hpp>
 #include <tt-logger/tt-logger.hpp>
@@ -552,10 +554,12 @@ size_t RunTimeOptions::get_executor_threads() {
     static const size_t threads = [] {
         const char* value = std::getenv("TT_METAL_EXECUTOR_THREADS");
         if (value == nullptr) {
+#ifndef _WIN32
             cpu_set_t mask;
             if (sched_getaffinity(0, sizeof(mask), &mask) == 0) {
                 return static_cast<size_t>(CPU_COUNT(&mask));
             }
+#endif
             return std::max<size_t>(1, std::thread::hardware_concurrency());
         }
         size_t n = 0;

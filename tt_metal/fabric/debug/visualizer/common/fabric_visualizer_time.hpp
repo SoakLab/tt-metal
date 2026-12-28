@@ -20,7 +20,11 @@ namespace detail {
 inline std::string format_utc_now(const char* format) {
     const std::time_t now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
     std::tm utc{};
+#ifdef _WIN32
+    gmtime_s(&utc, &now);
+#else
     gmtime_r(&now, &utc);
+#endif
     std::array<char, 32> text{};
     std::strftime(text.data(), text.size(), format, &utc);
     return text.data();

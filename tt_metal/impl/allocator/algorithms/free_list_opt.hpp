@@ -118,7 +118,7 @@ private:
 
     // Put the block at block_index into the size segregated list at the appropriate index (data taken from
     // the SoA vectors). always_inline keeps it inlined into allocate_in_block.
-    __attribute__((always_inline)) void insert_block_to_segregated_list(size_t block_index) {
+    TT_ALLOCATOR_INLINE void insert_block_to_segregated_list(size_t block_index) {
         size_classes_.insert(block_index, block_size_[block_index], block_address_accessor());
     }
 

@@ -1221,7 +1221,7 @@ struct InterDomainExit {
     uint16_t mesh_id;
     uint8_t chip_id;
     uint8_t action;
-} __attribute__((packed));
+} TT_PACKED;
 static_assert(sizeof(InterDomainExit) == sizeof(uint32_t));
 
 // Primary template for 2D routing headers with variable route buffer size

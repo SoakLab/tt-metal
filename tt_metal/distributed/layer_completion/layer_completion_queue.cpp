@@ -12,7 +12,9 @@
 #include <thread>
 
 #include <fmt/format.h>
+#ifndef _WIN32
 #include <sys/stat.h>
+#endif
 
 #include "layer_completion_ring_layout.hpp"
 #include <tt-metalium/experimental/sockets/named_shm.hpp>
@@ -25,8 +27,18 @@ namespace {
 constexpr std::chrono::milliseconds kConnectInitGrace{2000};
 
 bool shm_path_exists(const std::string& shm_name) {
+#ifdef _WIN32
+    // NamedShm is a named file mapping here, not a file: opening it is the only way to see it.
+    try {
+        NamedShm::open(shm_name, kLayerCompletionRingBytes);
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+#else
     struct stat st{};
     return ::stat(("/dev/shm" + shm_name).c_str(), &st) == 0;
+#endif
 }
 
 }  // namespace

@@ -37,7 +37,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 #include <tt-metalium/workload/legacy/kernel_types.hpp>  // DataMovementConfig/ComputeConfig, DataMovementProcessor
 
 #include <tt-metalium/mesh/allocator.hpp>  // Allocator: device->allocator() bank queries below

@@ -15,6 +15,12 @@
 
 #include <tt-metalium/vocabulary/hal_types.hpp>
 
+#ifdef _MSC_VER
+#define TT_ALLOCATOR_INLINE __forceinline
+#else
+#define TT_ALLOCATOR_INLINE __attribute__((always_inline))
+#endif
+
 namespace tt::tt_metal::allocator {
 
 /// Free blocks grouped by size class, so a search for a large block skips the small ones. The idea
@@ -59,7 +65,7 @@ public:
 
     /// Inserts the block into the class of `size`, keeping the class sorted by address.
     template <typename AddressOf>
-    __attribute__((always_inline)) void insert(size_t block, DeviceAddr size, AddressOf address_of) {
+    TT_ALLOCATOR_INLINE void insert(size_t block, DeviceAddr size, AddressOf address_of) {
         auto& free_blocks = classes_[class_of(size)];
         // Sorted insertion is slower than pushing to the back, but pushing to the back increases
         // fragmentation.
@@ -77,7 +83,7 @@ public:
     /// Removes the block from the class of `size`, found by binary search on its address. Returns
     /// false when the block is not in that class.
     template <typename AddressOf>
-    __attribute__((always_inline)) bool erase(size_t block, DeviceAddr size, AddressOf address_of) {
+    TT_ALLOCATOR_INLINE bool erase(size_t block, DeviceAddr size, AddressOf address_of) {
         auto& free_blocks = classes_[class_of(size)];
         const auto by_address = [&](size_t a, size_t b) { return address_of(a) < address_of(b); };
         // Assert (debug-only) that insert() kept the class sorted, which the lower_bound relies on.
@@ -93,7 +99,7 @@ public:
     }
 
     /// The same, found by a linear scan.
-    __attribute__((always_inline)) bool erase_by_scan(size_t block, DeviceAddr size) {
+    TT_ALLOCATOR_INLINE bool erase_by_scan(size_t block, DeviceAddr size) {
         auto& free_blocks = classes_[class_of(size)];
         const auto iter = std::find(free_blocks.begin(), free_blocks.end(), block);
         if (iter == free_blocks.end()) {
@@ -109,7 +115,7 @@ public:
     ///   are not sorted by size, so it may not find the smallest fitting block.
     /// - FIRST takes the fitting block with the lowest address, or the highest with bottom_up = false.
     template <typename AddressOf, typename SizeOf>
-    __attribute__((always_inline)) std::optional<size_t> take_fit(
+    TT_ALLOCATOR_INLINE std::optional<size_t> take_fit(
         DeviceAddr size, bool bottom_up, SearchPolicy policy, AddressOf address_of, SizeOf size_of) {
         std::optional<size_t> target_block;
         std::vector<size_t>* target_class = nullptr;

@@ -18,7 +18,9 @@
 #include <span>
 #include <type_traits>
 #include <utility>
+#ifndef _WIN32
 #include <sys/mman.h>
+#endif
 
 #include <tt_stl/assert.hpp>
 #include <tt_stl/tt_pause.hpp>
@@ -452,9 +454,11 @@ private:
         Slots slots(
             static_cast<Slot*>(::operator new(count * sizeof(Slot), std::align_val_t{alignment})),
             SlotsDeleter{count, alignment});
+#ifndef _WIN32  // Windows has no transparent huge pages to ask for
         if (alignment == kHugePageBytes) {
             madvise(slots.get(), count * sizeof(Slot), MADV_HUGEPAGE);
         }
+#endif
         if constexpr (Backing == SlotBacking::Upfront) {
             std::uninitialized_value_construct_n(slots.get(), count);
         }

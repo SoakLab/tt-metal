@@ -24,7 +24,18 @@
 #include <utility>
 #include <vector>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#undef IGNORE  // winbase.h macro; collides with umd TopologyDiscoveryOptions::Action::IGNORE
+#else
 #include <unistd.h>
+#endif
 
 #include <tt_stl/assert.hpp>
 #include <tt_stl/indestructible.hpp>
@@ -4055,8 +4066,17 @@ std::unique_ptr<D2DPipelineDescriptorFile> D2DStreamService::export_pipeline_des
     std::string path;
     std::exception_ptr error;
     try {
+#ifdef _WIN32
+        std::string host(256, '\0');
+        DWORD length = static_cast<DWORD>(host.size());
+        TT_FATAL(
+            ::GetComputerNameExA(ComputerNameDnsHostname, host.data(), &length) != 0,
+            "GetComputerNameEx failed: {}",
+            ::GetLastError());
+#else
         std::string host(HOST_NAME_MAX + 1, '\0');
         TT_FATAL(gethostname(host.data(), host.size()) == 0, "gethostname failed: {}", std::strerror(errno));
+#endif
         host.resize(std::strlen(host.c_str()));
         local = {.rank = rank, .host_name = std::move(host)};
         for (size_t b = 0; b < boundaries.size(); ++b) {

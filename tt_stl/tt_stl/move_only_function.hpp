@@ -8,11 +8,18 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <initializer_list>
 #include <new>
 #include <type_traits>
 #include <utility>
+
+#ifdef _MSC_VER
+#define TT_STL_UNCHECKED_MEMCPY(to, from, size) std::memcpy(to, from, size)
+#else
+#define TT_STL_UNCHECKED_MEMCPY(to, from, size) __builtin_memcpy(to, from, size)
+#endif
 
 namespace ttsl {
 
@@ -273,11 +280,11 @@ private:
     void take(move_only_function&& other) noexcept {
         tag_ = other.tag_;
         if (tag_ & kBytewiseRelocate) {
-            __builtin_memcpy(buffer_, other.buffer_, detail::kMoveOnlyFunctionInlineSize);
+            TT_STL_UNCHECKED_MEMCPY(buffer_, other.buffer_, detail::kMoveOnlyFunctionInlineSize);
         } else if (tag_ & kHeapPointer) {
             // Only the pointer: it was just written as one 8-byte store, and reading it back as 24 bytes
             // defeats store-to-load forwarding, which measured at about 10 ns per move.
-            __builtin_memcpy(buffer_, other.buffer_, sizeof(void*));
+            TT_STL_UNCHECKED_MEMCPY(buffer_, other.buffer_, sizeof(void*));
         } else {
             table()->relocate(buffer_, other.buffer_);
         }

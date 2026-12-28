@@ -24,7 +24,8 @@ namespace tt::tt_fabric {
 // A kernel includes exactly one of the linear or mesh API headers, so the union members
 // are mutually exclusive by construction.
 // NOLINTBEGIN(cppcoreguidelines-pro-type-member-init,hicpp-member-init)
-struct AllToAllPacketHeader : public PacketHeaderBase<AllToAllPacketHeader> {
+TT_PACK_BEGIN
+struct TT_PACKED_ALIGNED(16) AllToAllPacketHeader : public PacketHeaderBase<AllToAllPacketHeader> {
     union {
         uint32_t num_hops;  // linear API set_state
         struct {
@@ -56,7 +57,8 @@ struct AllToAllPacketHeader : public PacketHeaderBase<AllToAllPacketHeader> {
         TT_THROW("Calling to_chip_sparse_multicast from host is unsupported");
 #endif
     }
-} __attribute__((packed, aligned(16)));
+};
+TT_PACK_END
 // NOLINTEND(cppcoreguidelines-pro-type-member-init,hicpp-member-init)
 
 template <>

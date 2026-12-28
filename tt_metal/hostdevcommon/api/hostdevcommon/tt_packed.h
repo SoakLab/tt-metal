@@ -33,6 +33,14 @@
 #define TT_PACK_END __pragma(pack(pop))
 #endif
 
+// Force inlining of small functions in headers shared between host and device. The device needs it;
+// on MSVC (host only) the compiler may decide.
+#if defined(__GNUC__) || defined(__clang__)
+#define TT_HOSTDEV_ALWAYS_INLINE __attribute__((always_inline))
+#else
+#define TT_HOSTDEV_ALWAYS_INLINE
+#endif
+
 // Padding member whose byte count is a compile-time C++ expression that may evaluate to zero.
 // GCC/Clang express this directly as a zero-length array (their extension); MSVC has no
 // zero-size members, so an empty [[msvc::no_unique_address]] struct stands in for the N == 0

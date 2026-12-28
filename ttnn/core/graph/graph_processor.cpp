@@ -23,7 +23,11 @@
 #include <ranges>
 #include <sstream>
 #include <system_error>
+#ifdef _WIN32
+#include <process.h>
+#else
 #include <unistd.h>
+#endif
 #include <enchantum/enchantum.hpp>
 #include <memory>
 #include <string>
@@ -1460,7 +1464,11 @@ nlohmann::json GraphProcessor::end_graph_capture_to_file(const std::filesystem::
         std::filesystem::create_directories(report_path.parent_path());
     }
     auto partial_path = report_path;
+#ifdef _WIN32
+    partial_path += ".partial." + std::to_string(::_getpid());
+#else
     partial_path += ".partial." + std::to_string(::getpid());
+#endif
     // Declared before the file, so the file is closed first; released once the report is in place.
     auto remove_partial = ttnn::make_guard([&partial_path]() {
         std::error_code ignored;

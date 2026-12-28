@@ -4,7 +4,18 @@
 
 #include "ttnn/tensor/d2d_pipeline_descriptor.hpp"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#undef IGNORE  // winbase.h macro; collides with umd TopologyDiscoveryOptions::Action::IGNORE
+#else
 #include <sys/stat.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -29,6 +40,37 @@ namespace dist_fb = tt::tt_metal::distributed::flatbuffer;
 
 namespace {
 
+// The numbers that tell one file from another, whatever its name; false when `path` can't be opened.
+bool file_identity(const std::string& path, uint64_t& device, uint64_t& inode) {
+#ifdef _WIN32
+    HANDLE file = ::CreateFileA(
+        path.c_str(),
+        FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    BY_HANDLE_FILE_INFORMATION info{};
+    const bool ok = ::GetFileInformationByHandle(file, &info) != 0;
+    ::CloseHandle(file);
+    device = info.dwVolumeSerialNumber;
+    inode = (static_cast<uint64_t>(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
+    return ok;
+#else
+    struct stat st{};
+    if (::stat(path.c_str(), &st) != 0) {
+        return false;
+    }
+    device = st.st_dev;
+    inode = st.st_ino;
+    return true;
+#endif
+}
+
 // Writes to `path + ".tmp"`, then renames it to `path`, so a reader never sees a partial file.
 void write_file_atomically(const std::string& path, const std::vector<uint8_t>& bytes) {
     const std::string tmp_path = path + ".tmp";
@@ -37,12 +79,10 @@ void write_file_atomically(const std::string& path, const std::vector<uint8_t>& 
     ofs.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     ofs.close();
     TT_FATAL(!ofs.fail(), "Failed to write descriptor file: {}", tmp_path);
-    TT_FATAL(
-        std::rename(tmp_path.c_str(), path.c_str()) == 0,
-        "Failed to rename descriptor file from {} to {}: {}",
-        tmp_path,
-        path,
-        std::strerror(errno));
+    // std::rename does not replace an existing file on Windows; std::filesystem::rename does everywhere.
+    std::error_code error;
+    std::filesystem::rename(tmp_path, path, error);
+    TT_FATAL(!error, "Failed to rename descriptor file from {} to {}: {}", tmp_path, path, error.message());
 }
 
 // Waits up to `timeout_ms` for `path` to exist, then returns its contents.
@@ -234,10 +274,7 @@ D2DPipelineDescriptorFile::D2DPipelineDescriptorFile(std::string path, const D2D
     tracker.track_file(path_);  // removed at process exit too, in case this object never gets destroyed
     try {
         pipeline.write_to_file(path_);
-        struct stat st{};
-        TT_FATAL(::stat(path_.c_str(), &st) == 0, "D2DPipelineDescriptorFile: can't stat {}", path_);
-        device_ = st.st_dev;
-        inode_ = st.st_ino;
+        TT_FATAL(file_identity(path_, device_, inode_), "D2DPipelineDescriptorFile: can't stat {}", path_);
     } catch (...) {
         std::remove(path_.c_str());
         tracker.untrack_file(path_);
@@ -248,8 +285,9 @@ D2DPipelineDescriptorFile::D2DPipelineDescriptorFile(std::string path, const D2D
 D2DPipelineDescriptorFile::~D2DPipelineDescriptorFile() {
     // Each write makes a new file (tmp + rename), so a different inode means a newer export owns
     // the path now. Leave its file and its tracking alone.
-    struct stat st{};
-    if (::stat(path_.c_str(), &st) == 0 && (st.st_dev != device_ || st.st_ino != inode_)) {
+    uint64_t device = 0;
+    uint64_t inode = 0;
+    if (file_identity(path_, device, inode) && (device != device_ || inode != inode_)) {
         return;
     }
     if (std::remove(path_.c_str()) == 0 || errno == ENOENT) {

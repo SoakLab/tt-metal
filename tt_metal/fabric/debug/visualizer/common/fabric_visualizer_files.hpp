@@ -21,7 +21,11 @@
 // Every file is written to a temporary name beside it and then moved to its own, so a file under its name is always
 // complete.
 
+#ifdef _WIN32
+#include <process.h>
+#else
 #include <unistd.h>
+#endif
 
 #include <atomic>
 #include <cstdint>
@@ -66,7 +70,13 @@ inline std::string make_decoded_file_name(uint32_t mpi_rank, uint32_t world_size
 inline std::filesystem::path make_temporary_path(const std::filesystem::path& path) {
     static std::atomic<uint64_t> next_id{0};
     const uint64_t id = next_id.fetch_add(1, std::memory_order_relaxed);
-    return path.string() + ".tmp." + std::to_string(::getpid()) + "." + std::to_string(id);
+    return path.string() + ".tmp." + std::to_string(
+#ifdef _WIN32
+                                       ::_getpid()
+#else
+                                       ::getpid()
+#endif
+                                       ) + "." + std::to_string(id);
 }
 
 // Moves `from` to `to`, and returns why it couldn't. Without `replace`, fails if `to` already exists: a hard link

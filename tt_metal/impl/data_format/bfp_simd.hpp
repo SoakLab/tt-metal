@@ -7,8 +7,17 @@
 #include <cstring>
 #include <type_traits>
 #include <tt-metalium/data_formats/bfloat16.hpp>
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(_M_X64)
+#define TT_BFP_X64 1
 #include <immintrin.h>
+#endif
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#define TT_BFP_TARGET(isa)
+#define TT_BFP_TARGET_INLINE(isa) __forceinline
+#else
+#define TT_BFP_TARGET(isa) __attribute__((target(isa)))
+#define TT_BFP_TARGET_INLINE(isa) __attribute__((target(isa), always_inline))
 #endif
 
 namespace tt::tt_metal::bfp_simd {
@@ -53,8 +62,43 @@ static inline void row_scalar(const T* src, uint8_t* exp_out, uint8_t* out) {
     }
 }
 
-#if defined(__x86_64__)
-__attribute__((target("avx2"))) static inline void store_codes(__m128i bytes, uint8_t* out, int bits) {
+#if defined(TT_BFP_X64)
+#if defined(_MSC_VER) && !defined(__clang__)
+// What __builtin_cpu_supports answers elsewhere: the processor has the instructions and Windows saves their registers.
+struct CpuFeatures {
+    bool avx2 = false;
+    bool avx512 = false;  // F, BW and VL
+    CpuFeatures() {
+        int r[4];
+        __cpuid(r, 0);
+        const int leaves = r[0];
+        __cpuid(r, 1);
+        const bool osxsave = (r[2] >> 27) & 1;
+        if (leaves < 7 || !osxsave) {
+            return;
+        }
+        const uint64_t saved = _xgetbv(0);
+        __cpuidex(r, 7, 0);
+        const auto ebx = static_cast<uint32_t>(r[1]);
+        avx2 = (saved & 0x6) == 0x6 && ((ebx >> 5) & 1);
+        avx512 = avx2 && (saved & 0xe6) == 0xe6 && ((ebx >> 16) & 1) && ((ebx >> 30) & 1) && ((ebx >> 31) & 1);
+    }
+};
+inline const CpuFeatures& cpu_features() {
+    static const CpuFeatures features;
+    return features;
+}
+inline bool cpu_has_avx2() { return cpu_features().avx2; }
+inline bool cpu_has_avx512() { return cpu_features().avx512; }
+#else
+inline bool cpu_has_avx2() { return __builtin_cpu_supports("avx2"); }
+inline bool cpu_has_avx512() {
+    return __builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512bw") &&
+           __builtin_cpu_supports("avx512vl") && __builtin_cpu_supports("avx2");
+}
+#endif
+
+TT_BFP_TARGET("avx2") static inline void store_codes(__m128i bytes, uint8_t* out, int bits) {
     if (bits == 7) {
         _mm_storeu_si128(reinterpret_cast<__m128i*>(out), bytes);
     } else if (bits == 3) {
@@ -70,7 +114,7 @@ __attribute__((target("avx2"))) static inline void store_codes(__m128i bytes, ui
 }
 
 template <int bits, typename T>
-__attribute__((target("avx2"), always_inline)) static inline void row_avx2(
+TT_BFP_TARGET_INLINE("avx2") static inline void row_avx2(
     const T* src, uint8_t* exp_out, uint8_t* out) {
     __m256i words[2];
     if constexpr (sizeof(T) == 4) {
@@ -111,7 +155,7 @@ __attribute__((target("avx2"), always_inline)) static inline void row_avx2(
 }
 
 template <int bits, typename T>
-__attribute__((target("avx512f,avx512bw,avx512vl,avx2"), always_inline)) static inline void row_avx512(
+TT_BFP_TARGET_INLINE("avx512f,avx512bw,avx512vl,avx2") static inline void row_avx512(
     const T* src, uint8_t* exp_out, uint8_t* out) {
     __m512i words;
     if constexpr (sizeof(T) == 4) {
@@ -152,14 +196,13 @@ static RowPacker<bits, T> select_row_packer(Isa isa = Isa::Auto) {
     if (isa == Isa::Scalar) {
         return row_scalar<bits, T>;
     }
-#if defined(__x86_64__)
+#if defined(TT_BFP_X64)
     // Called during conversion, after compiler CPU-feature initialization.
     // No early static initializer or IFUNC resolver calls this selector.
-    if ((isa == Isa::Auto || isa == Isa::Avx512) && __builtin_cpu_supports("avx512f") &&
-        __builtin_cpu_supports("avx512bw") && __builtin_cpu_supports("avx512vl") && __builtin_cpu_supports("avx2")) {
+    if ((isa == Isa::Auto || isa == Isa::Avx512) && cpu_has_avx512()) {
         return row_avx512<bits, T>;
     }
-    if ((isa == Isa::Auto || isa == Isa::Avx2) && __builtin_cpu_supports("avx2")) {
+    if ((isa == Isa::Auto || isa == Isa::Avx2) && cpu_has_avx2()) {
         return row_avx2<bits, T>;
     }
 #endif

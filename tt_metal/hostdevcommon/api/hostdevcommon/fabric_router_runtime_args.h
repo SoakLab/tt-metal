@@ -34,6 +34,7 @@
 #include <type_traits>
 
 #include "hostdevcommon/fabric_router_shape.h"
+#include "hostdevcommon/tt_packed.h"
 
 namespace tt::tt_fabric {
 
@@ -143,7 +144,7 @@ struct RouterRuntimeArgStorage {
 // Visits one VC's downstream block. `Block` is a RouterDownstreamBlock (const for a visitor that only reads values)
 // whose arrays hold at least n.
 template <typename Visitor, typename Block>
-inline __attribute__((always_inline)) void walk_router_downstream_block(
+inline TT_HOSTDEV_ALWAYS_INLINE void walk_router_downstream_block(
     Visitor& visit, Block& b, uint8_t vc, uint32_t n) {
     visit.word({RouterRuntimeArg::DOWNSTREAM_MASK, vc}, b.mask);
     visit.array({RouterRuntimeArg::DOWNSTREAM_BUFFER_BASE, vc}, b.first_slot_addrs, n);
@@ -156,7 +157,7 @@ inline __attribute__((always_inline)) void walk_router_downstream_block(
 // Visits the relay block (UDM only). `Relay` is a RouterRelay, and RouterNoRelay picks the overload below, which visits
 // nothing.
 template <typename Visitor, typename Relay>
-inline __attribute__((always_inline)) void walk_router_relay_block(Visitor& visit, Relay& r) {
+inline TT_HOSTDEV_ALWAYS_INLINE void walk_router_relay_block(Visitor& visit, Relay& r) {
     visit.word({RouterRuntimeArg::RELAY_PRESENT, 0}, r.present);
     if (r.present) {
         visit.word({RouterRuntimeArg::RELAY_BUFFER_BASE, 0}, r.first_slot_addr);
@@ -170,11 +171,11 @@ inline __attribute__((always_inline)) void walk_router_relay_block(Visitor& visi
 }
 
 template <typename Visitor>
-inline __attribute__((always_inline)) void walk_router_relay_block(Visitor& /*visit*/, RouterNoRelay& /*r*/) {}
+inline TT_HOSTDEV_ALWAYS_INLINE void walk_router_relay_block(Visitor& /*visit*/, RouterNoRelay& /*r*/) {}
 
 // Visits the inter-domain relay block. `Relay` is a RouterInterDomainRelay (const for a visitor that only reads).
 template <typename Visitor, typename Relay>
-inline __attribute__((always_inline)) void walk_router_inter_domain_relay_block(Visitor& visit, Relay& r) {
+inline TT_HOSTDEV_ALWAYS_INLINE void walk_router_inter_domain_relay_block(Visitor& visit, Relay& r) {
     visit.word({RouterRuntimeArg::INTER_DOMAIN_RELAY_BUFFER_BASE, 0}, r.first_slot_addr);
     visit.word({RouterRuntimeArg::INTER_DOMAIN_RELAY_NOC_X, 0}, r.noc_x);
     visit.word({RouterRuntimeArg::INTER_DOMAIN_RELAY_NOC_Y, 0}, r.noc_y);
@@ -186,7 +187,7 @@ inline __attribute__((always_inline)) void walk_router_inter_domain_relay_block(
 // Visits the inter-domain receive relay block. `Relay` is a RouterInterDomainReceiveRelay (const for a visitor that only
 // reads).
 template <typename Visitor, typename Relay>
-inline __attribute__((always_inline)) void walk_router_inter_domain_receive_relay_block(Visitor& visit, Relay& r) {
+inline TT_HOSTDEV_ALWAYS_INLINE void walk_router_inter_domain_receive_relay_block(Visitor& visit, Relay& r) {
     visit.word({RouterRuntimeArg::INTER_DOMAIN_RX_RELAY_NOC_X, 0}, r.noc_x);
     visit.word({RouterRuntimeArg::INTER_DOMAIN_RX_RELAY_NOC_Y, 0}, r.noc_y);
     visit.word({RouterRuntimeArg::INTER_DOMAIN_RX_RELAY_FIRST_SLOT, 0}, r.first_slot_addr);
@@ -205,7 +206,7 @@ struct RouterRoles {
 //
 // `Args` is a RouterRuntimeArgStorage sized at least as large as the shape.
 template <typename Visitor, typename Args>
-inline __attribute__((always_inline)) void walk_router_runtime_args(
+inline TT_HOSTDEV_ALWAYS_INLINE void walk_router_runtime_args(
     Visitor& visit, Args& a, RouterShape shape, RouterRoles roles = {}) {
     // Sender role: the per-sender-channel connection semaphores and buffer-index semaphores.
     if (roles.sender) {

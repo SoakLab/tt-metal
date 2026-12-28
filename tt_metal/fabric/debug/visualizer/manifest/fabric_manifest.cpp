@@ -38,7 +38,11 @@
 #include <system_error>
 #include <type_traits>
 #include <utility>
+#ifdef _WIN32
+#include <process.h>
+#else
 #include <unistd.h>
+#endif
 
 namespace tt::tt_fabric {
 
@@ -96,7 +100,13 @@ void serialize_fabric_manifest_to_file(
 
     std::filesystem::create_directories(output_file_path.parent_path());
     const std::filesystem::path temporary_path =
-        output_file_path.string() + ".tmp." + std::to_string(static_cast<uint64_t>(::getpid()));
+        output_file_path.string() + ".tmp." + std::to_string(static_cast<uint64_t>(
+#ifdef _WIN32
+            ::_getpid()
+#else
+            ::getpid()
+#endif
+                ));
     try {
         std::ofstream out_file;
         out_file.exceptions(std::ios::badbit | std::ios::failbit);

@@ -6,18 +6,31 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cerrno>
 #include <cstring>
 #include <memory>
 #include <mutex>
 #include <span>
 #include <string>
-#include <sys/mman.h>
 #include <thread>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#undef IGNORE  // winbase.h macro; collides with umd TopologyDiscoveryOptions::Action::IGNORE
+#else
+#include <sys/mman.h>
+#endif
 
 #include <fmt/format.h>
 #include <tt_stl/assert.hpp>
@@ -64,7 +77,7 @@ static_assert(max_clients_per_seat == abi::MAX_CLIENTS);
 static_assert(queue_capacity == abi::CLIENT_QUEUE_CAPACITY);
 static_assert(max_batch_copies == abi::BATCH_MAX_COMMANDS);
 static_assert(num_nocs == NUM_NOCS);
-static_assert(__builtin_popcount(abi::NOC_ALIGNMENT) == 1, "validate_command checks it with a mask");
+static_assert(std::has_single_bit(static_cast<uint32_t>(abi::NOC_ALIGNMENT)), "validate_command checks it with a mask");
 
 // The kernel trusts every field.
 void validate_command(const abi::KernelCommand& command) {
@@ -126,13 +139,24 @@ ll_api::ElfFile load_service_image(const std::string& path) {
 
 }  // namespace
 
-void UnmapPages::operator()(void* va) const noexcept { ::munmap(va, size); }
+void UnmapPages::operator()(void* va) const noexcept {
+#ifdef _WIN32
+    ::VirtualFree(va, 0, MEM_RELEASE);
+#else
+    ::munmap(va, size);
+#endif
+}
 
 namespace {
 
 std::unique_ptr<void, UnmapPages> map_host_pages(size_t size) {
+#ifdef _WIN32
+    void* va = ::VirtualAlloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    TT_FATAL(va != nullptr, "drisc_service: mapping {} bytes of host memory failed: {}", size, ::GetLastError());
+#else
     void* va = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     TT_FATAL(va != MAP_FAILED, "drisc_service: mapping {} bytes of host memory failed: {}", size, std::strerror(errno));
+#endif
     return std::unique_ptr<void, UnmapPages>(va, UnmapPages{size});
 }
 
