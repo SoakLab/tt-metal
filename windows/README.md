@@ -8,10 +8,10 @@ supported by Tenstorrent. [한국어](README.ko.md)
 precision, each explained in detail.
 
 **Packages:** TT-NN, the compiler for the card and TT-Train are in the
-[releases](https://github.com/luxlith/tt-metal/releases), so nothing has to be built for them. Two more ports go with them:
+[releases](https://github.com/luxlith/tt-metal/releases), so nothing has to be built for them. Three more ports go with them:
+[TT-Forge](https://github.com/luxlith/tt-forge/tree/windows/windows), which runs models of PyTorch, JAX and ONNX without rewriting them,
 [tt-exalens](https://github.com/luxlith/tt-exalens), a debugger for the card, and
-[TT-Lang](https://github.com/luxlith/tt-lang), for writing your own kernels in Python. The port of TT-Forge is not published
-yet; until then the link to it leads nowhere.
+[TT-Lang](https://github.com/luxlith/tt-lang), for writing your own kernels in Python.
 
 | Part | What it is | On Windows |
 |---|---|---|

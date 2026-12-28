@@ -8,9 +8,9 @@
 자세히 설명했습니다.
 
 **설치 꾸러미:** TT-NN, 카드용 컴파일러, TT-Train은 [배포 페이지](https://github.com/luxlith/tt-metal/releases)에 있어서 빌드하지
-않아도 됩니다. 함께 쓰는 윈도우용 포트가 두 개 더 있습니다. 카드 점검 도구
-[tt-exalens](https://github.com/luxlith/tt-exalens)와, 커널을 파이썬으로 직접 쓰는 [TT-Lang](https://github.com/luxlith/tt-lang)입니다.
-TT-Forge는 아직 올리지 않았고, 그때까지 그 링크는 열리지 않습니다.
+않아도 됩니다. 함께 쓰는 윈도우용 포트가 세 개 더 있습니다. PyTorch, JAX, ONNX 모델을 고쳐 쓰지 않고 돌리는
+[TT-Forge](https://github.com/luxlith/tt-forge/blob/windows/windows/README.ko.md), 카드 점검 도구
+[tt-exalens](https://github.com/luxlith/tt-exalens), 커널을 파이썬으로 직접 쓰는 [TT-Lang](https://github.com/luxlith/tt-lang)입니다.
 
 | 부분 | 무엇인가 | 윈도우에서 |
 |---|---|---|
