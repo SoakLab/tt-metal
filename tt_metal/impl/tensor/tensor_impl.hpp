@@ -32,6 +32,9 @@ std::shared_ptr<distributed::MeshBuffer> allocate_device_buffer(
 
 HostBuffer allocate_host_buffer(const TensorSpec& tensor_spec);
 
+// The same without zeros in it, for a caller that overwrites all of it.
+HostBuffer allocate_host_buffer_for_overwrite(const TensorSpec& tensor_spec);
+
 struct LocalHostShard {
     distributed::MeshCoordinate coord;
     HostBuffer buffer;

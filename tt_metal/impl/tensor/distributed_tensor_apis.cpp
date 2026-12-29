@@ -135,7 +135,7 @@ HostTensor enqueue_read_tensor(
     distributed_host_buffer.emplace_shards(
         {coords.begin(), coords.end()},
         [&](const distributed::MeshCoordinate&) {
-            return tensor_impl::allocate_host_buffer(device_tensor.tensor_spec());
+            return tensor_impl::allocate_host_buffer_for_overwrite(device_tensor.tensor_spec());
         },
         DistributedHostBuffer::ProcessShardExecutionPolicy::PARALLEL);
 

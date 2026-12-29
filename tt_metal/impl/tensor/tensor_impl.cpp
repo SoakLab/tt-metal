@@ -88,6 +88,30 @@ HostBuffer allocate_host_buffer(const TensorSpec& tensor_spec) {
     TT_THROW("Unreachable");
 }
 
+namespace {
+
+template <typename T>
+HostBuffer uninitialized_host_buffer(size_t size_bytes) {
+    std::shared_ptr<void> memory(
+        ::operator new(size_bytes), [](void* address) { ::operator delete(address); });
+    return HostBuffer(ttsl::Span<T>(static_cast<T*>(memory.get()), size_bytes / sizeof(T)), MemoryPin(memory));
+}
+
+}  // namespace
+
+HostBuffer allocate_host_buffer_for_overwrite(const TensorSpec& tensor_spec) {
+    const size_t size_bytes = tensor_spec.compute_packed_buffer_size_bytes();
+    switch (tensor_spec.data_type()) {
+        case DataType::BFLOAT16: return uninitialized_host_buffer<bfloat16>(size_bytes);
+        case DataType::FLOAT32: return uninitialized_host_buffer<float>(size_bytes);
+        case DataType::INT32: return uninitialized_host_buffer<int32_t>(size_bytes);
+        case DataType::BFLOAT4_B:
+        case DataType::BFLOAT8_B:
+        case DataType::UINT32: return uninitialized_host_buffer<uint32_t>(size_bytes);
+        default: return allocate_host_buffer(tensor_spec);
+    }
+}
+
 // ======================================================================================
 //     Helpers for converting between logical <-> physical data with full tensor spec
 // ======================================================================================
