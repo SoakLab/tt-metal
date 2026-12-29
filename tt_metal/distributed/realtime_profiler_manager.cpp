@@ -16,6 +16,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -164,6 +165,20 @@ RealtimeProfilerEligibility evaluate_realtime_profiler_eligibility(IDevice* devi
             device_id);
         return {};
     }
+
+#ifdef _WIN32
+    // With it, each program needs about two seconds more to open the device. The receiver thread also reads late: it
+    // sleeps for up to 100 us between two looks, and on Windows such a sleep takes until the next tick of the system
+    // clock, about 15 ms. So the profiler runs only for those who ask for it.
+    const char* wanted = std::getenv("TT_METAL_REALTIME_PROFILER");
+    if (wanted == nullptr || std::string_view(wanted) != "1") {
+        log_debug(
+            tt::LogMetal,
+            "Real-time profiler disabled on device {}: on Windows it runs only with TT_METAL_REALTIME_PROFILER=1.",
+            device_id);
+        return {};
+    }
+#endif
 
     if (!device->is_mmio_capable()) {
         log_debug(
