@@ -81,6 +81,8 @@ def licences(info):
         if name in NOT_LINKED:
             continue
         folder = pathlib.Path(folder)
+        if not folder.is_dir():  # The source tree was moved after CMake wrote this down.
+            folder = ROOT / ".cpmcache" / folder.as_posix().split("/.cpmcache/")[-1]
         texts = [p for pattern in ("LICEN[SC]E*", "COPYING*", "*/LICENSE_1_0.txt", "ext/*/LICENSE", "libs/beast/LICENSE_1_0.txt")
                  for p in folder.glob(pattern) if p.is_file()]
         if name == "libdwarf":  # COPYING only says which parts are under the LGPL.

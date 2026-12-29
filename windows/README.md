@@ -39,8 +39,8 @@ The parts are made for each other in exact versions. This port keeps upstream's 
 | Part | Version | Where it is named |
 |---|---|---|
 | Card firmware | 19.18 is the tested one. 19.5 and later leave 120 of the 140 cores of a p150a in use | |
-| Driver | [tt-wind](https://github.com/SoakLab/tt-wind) 100.4.8.0, in place of Linux's tt-kmd | |
-| tt-umd inside tt-metal | 0.9.20, the version of upstream's tt-metal, with the Windows port | `tt_metal/third_party/umd` |
+| Driver | [tt-wind](https://github.com/SoakLab/tt-wind) 100.4.11.0, in place of Linux's tt-kmd | |
+| tt-umd inside tt-metal | 0.9.20, the version of upstream's tt-metal, with the Windows port and one later change of upstream ([#4370](https://github.com/tenstorrent/tt-umd/pull/4370), 24 December: late answers of the firmware are thrown away) | `tt_metal/third_party/umd` |
 | Compiler for the card (sfpi) | 8.7.0 | `tt_metal/sfpi-version` |
 | Python | 3.13, 64 bit | |
 
@@ -228,13 +228,16 @@ This branch also changes TT-Train itself, for Linux as well:
 
 ## What has been tested
 
-On one PC with one p150a (firmware 19.18, 120 cores of which 110 calculate, tt-wind 100.4.8.0, PCIe Gen4 x4, Windows 11),
-with this version (0.86):
+On one PC with one p150a (firmware 19.18, 120 cores of which 110 calculate, tt-wind 100.4.8.0 and, for the final build,
+100.4.11.0, PCIe Gen4 x4, Windows 11), with this version (0.86). The rows marked "29 December" ran with a build of that day.
+After it the matrix products, results in BFP4 and the copies in the memory of the PC changed, and their tests were run again:
 
 | Part | What was run | Result |
 |---|---|---|
-| TT-NN | 106 test files of Tenstorrent: convolutions, normalizations, matrix products, pooling, reductions, attention | 12,372 passed, 193 failed as upstream expects, 1,602 skipped. 109 failed in 12 files, and one file needs a package that is missing ([below](#what-does-not-work)). Version 0.81 fails all of them in the same way, except two cases of a new test, and 15 more |
-| TT-NN | 119 operations, each against the PC in FP64, alternated twice with version 0.81 | median 1.05 times as fast, none less exact. Element-wise functions 2.3 to 5.9 times, conversion to BFP8 17 to 20 times, FP32 softmax exact to 7.7e-8 instead of 1.4e-3 |
+| TT-NN, final build | the 23 test files of matrix products of Tenstorrent | 2,278 passed, 12 failed ([below](#what-does-not-work)), 2 failed as upstream expects, 531 skipped. 1,156 cases of `test_matmul.py` ran just before the last change, which only touches many products in one call with a result wider than 1024 |
+| TT-NN, final build | 169 tests of what is new: choice of the configuration, rounding to BFP4 | all passed |
+| TT-NN, 29 December | 106 test files of Tenstorrent: convolutions, normalizations, matrix products, pooling, reductions, attention | 12,372 passed, 193 failed as upstream expects, 1,602 skipped. 109 failed in 12 files, and one file needs a package that is missing ([below](#what-does-not-work)). Version 0.81 fails all of them in the same way, except two cases of a new test, and 15 more |
+| TT-NN, 29 December | 119 operations, each against the PC in FP64, alternated twice with version 0.81 | median 1.05 times as fast, none less exact. Element-wise functions 2.3 to 5.9 times, conversion to BFP8 17 to 20 times, FP32 softmax exact to 7.7e-8 instead of 1.4e-3 |
 | TT-LLK | 1,251 tests: two from each of 750 test functions for Blackhole | 1,141 passed, 1 failed as upstream expects, 108 skipped, 1 failed (below) |
 | TT-Train | the tests of attention, masks, frozen weights and GPT-2 | all passed |
 | TT-Train | attention and the cross entropy loss against FP64 | [the changes](changes.md#7-attention-that-stays-precise) give the numbers |
@@ -259,10 +262,20 @@ rest of TT-NN's functions one by one.
       softmax of the BF16 input. With inputs from -1000 to 1000, BFP8, where 16 numbers share an exponent, moves the
       largest value of 56 to 62% of the rows. Against softmax of the BFP8 values that the card holds, the result is right
       (PCC 0.99999).
-    - `test_matmul.py` 8, `test_distributed_layernorm_sharded.py` 4, `test_reduction.py` 4, `test_addmm.py` 1,
+    - `test_matmul.py` 7 (8 on 29 December), `test_distributed_layernorm_sharded.py` 4, `test_reduction.py` 4, `test_addmm.py` 1,
       `test_ema.py` 1, `test_moe.py` 1, `test_reduction_program_cache.py` 1: errors above their limits.
     - `test_reduction_mean.py` 8, `test_row_major_reduce.py` 4, `test_sum.py` 2: version 0.81 fails these and 15 more.
   - `test_batch_norm.py`: two FP32 cases are 1.9e-6 off where 1e-6 is allowed. Version 0.81 has no such test.
+  - `test_linear.py`: two cases that multiply one number by 32 are 0.49 and 0.52% off where 0.47% is allowed. They pass
+    without [this fork's 32-bit sums](changes.md#3-matrix-products-in-steps), which cost 0.01 points of exactness where
+    there is next to nothing to sum. With other random numbers of this size Tenstorrent's way is over the limit in 45 of
+    150 cases, and this version in 60.
+  - `test_matmul_whole_padding_tiles.py`: two cases with a tensor B whose tiles are stored transposed
+    (`ttnn.Tile((32, 32), transpose_tile=True)`) and which has whole tiles of padding. The answer is wrong. It is wrong in
+    Tenstorrent's version too when this product runs on its own; the test passes there because the program kept from the
+    product before it happens to fit. Do not give such a tensor to `ttnn.matmul`. Transposed tiles without the padding
+    gave right answers here. In Tenstorrent's version they do not when a product of the same size with normal tiles ran
+    before, or the other way round; here that happens only with `matmul_equation_config` off.
   - `test_eltwise_softmax_in_place.py` needs the package IPython, which was not installed here.
 - Tests of TT-LLK: `test_sfpu_ternary_approx_after_lreg_clobber` with Float16_b and a 16-bit destination gives 2.2e-8
   where its limit, measured by upstream with PyTorch 2.9.1, allows no rounding step at all. This PC has PyTorch 2.16, and
