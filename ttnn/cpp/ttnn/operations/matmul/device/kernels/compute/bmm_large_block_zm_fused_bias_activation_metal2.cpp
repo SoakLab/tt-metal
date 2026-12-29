@@ -98,7 +98,20 @@ FORCE_INLINE void transpose_tile_block(In0TransposeDFB& in0_transpose_dfb, In0DF
     }
 }
 
-template <typename MmPartialsDFB, typename MmPartialsReloadDFB>
+// Whether each reuse row of the output subblock runs as one math instruction sequence instead of one per tile. The
+// result is the same bit for bit; the math RISC-V issues fewer instructions and the matrix engine waits less.
+// Blackhole only, full 32x32 tiles only.
+template <uint32_t in0_dfb_id, uint32_t in1_dfb_id>
+constexpr bool supports_row_mop() {
+#if defined(ARCH_BLACKHOLE) && defined(TRISC_MATH)
+    return unpack_tile_r_dim[in0_dfb_id] == 32 && unpack_tile_c_dim[in0_dfb_id] == 32 &&
+           unpack_tile_r_dim[in1_dfb_id] == 32 && unpack_tile_c_dim[in1_dfb_id] == 32;
+#else
+    return false;
+#endif
+}
+
+template <bool row_mop, typename MmPartialsDFB, typename MmPartialsReloadDFB>
 FORCE_INLINE void reload_from_dfb_to_dst(
     MmPartialsDFB& mm_partials_dfb,
     MmPartialsReloadDFB& mm_partials_reload_dfb,
@@ -141,7 +154,7 @@ FORCE_INLINE void reload_from_dfb_to_dst(
     mm_partials_dfb.pop_front(static_cast<uint16_t>(out_subblock_num_tiles));
     // Reconfigure srcA back
     reconfig_data_format_srca(mm_partials_reload_dfb_id, in1_dfb_id);
-    matmul_block_init(
+    matmul_block_init<row_mop>(
         in0_dfb_id, in1_dfb_id, static_cast<uint32_t>(in1_transpose_tile), out_subblock_w, out_subblock_h, in0_block_w);
 }
 
@@ -334,9 +347,11 @@ void kernel_main() {
 #endif
 
     constexpr bool spill = num_blocks_inner_dim > 1;
+    // A narrowed last subblock changes the row length between calls, which the row sequence does not allow.
+    constexpr bool row_mop = !last_subblock_padded && supports_row_mop<in0_dfb_id, in1_dfb_id>();
 
     compute_kernel_hw_startup<SrcOrder::Reverse>(in0_dfb_id, in1_dfb_id, mm_partials_dfb_id);
-    matmul_block_init(in0_dfb_id, in1_dfb_id, in1_transpose_tile, out_subblock_w, out_subblock_h, in0_block_w);
+    matmul_block_init<row_mop>(in0_dfb_id, in1_dfb_id, in1_transpose_tile, out_subblock_w, out_subblock_h, in0_block_w);
     for (uint32_t b = 0; b < batch; b++) {
         if constexpr (get_batch_from_reader) {
             // Check whether this batch is valid
@@ -410,7 +425,7 @@ void kernel_main() {
 #endif
                         transpose_tile_block<in0_block_num_tiles>(in0_transpose_dfb, in0_dfb);
                         reconfig_data_format_srca(in0_transpose_dfb_id, in1_dfb_id);
-                        matmul_block_init(
+                        matmul_block_init<row_mop>(
                             in0_dfb_id, in1_dfb_id, in1_transpose_tile, out_subblock_w, out_subblock_h, in0_block_w);
                         PACK((pack_reconfig_data_format(mm_partials_dfb_id)));
 #ifdef ARCH_QUASAR
@@ -459,7 +474,7 @@ void kernel_main() {
 
                             tile_regs_acquire();
                             if (enable_reload) {
-                                reload_from_dfb_to_dst(
+                                reload_from_dfb_to_dst<row_mop>(
                                     mm_partials_dfb,
                                     mm_partials_reload_dfb,
                                     in0_dfb_id,
@@ -475,28 +490,24 @@ void kernel_main() {
                             // Compute output sub-block
                             const uint32_t dst_index =
                                 0;  // start at 0, each call to matmul_block internally increments dst_index
-                            uint32_t in0_index = in0_index_subblock_offset;  // offset into in0 block
-                            uint32_t in1_index = in1_index_subblock_offset;  // offset into in1 block
-                            // inner dim that we accumulate is the inner dim of in0/in1, which is in0_block_w
-                            for (uint32_t inner_dim_idx = 0; inner_dim_idx < in0_block_w; ++inner_dim_idx) {
-                                // matmul outer product of (out_subblock_h x out_subblock_w) tiles that fill dst
-                                // accumulation is done by iterating matmul_block across inner dim
-                                // in0_block_w is passed as innder dim (kt) to matmul_block, internally used to stride
-                                // in0
-                                matmul_block(
-                                    in0_dfb_id,
-                                    in1_dfb_id,
-                                    in0_index,
-                                    in1_index,
-                                    dst_index,
-                                    in1_transpose_tile,
-                                    effective_subblock_w,
-                                    out_subblock_h,
-                                    in0_block_w);
-                                in0_index++;               // stride right by 1
-                                in1_index += in1_block_w;  // to stride down by 1 need to stride by in_per_core_w
-                                                           // (should be called in1_block_w)
-                            }
+                            const uint32_t in0_index = in0_index_subblock_offset;  // offset into in0 block
+                            const uint32_t in1_index = in1_index_subblock_offset;  // offset into in1 block
+                            // One call accumulates the whole inner dim (in0_block_w steps): each step is the outer
+                            // product of (out_subblock_h x out_subblock_w) tiles. in0 strides right by one tile per
+                            // step, in1 strides down by one row of in1_block_w tiles. in0_block_w is also passed as the
+                            // inner dim (kt), which strides in0 between the rows of the subblock.
+                            matmul_block_k<row_mop>(
+                                in0_dfb_id,
+                                in1_dfb_id,
+                                in0_index,
+                                in1_index,
+                                dst_index,
+                                in1_transpose_tile,
+                                effective_subblock_w,
+                                out_subblock_h,
+                                in0_block_w,
+                                /*k_steps=*/in0_block_w,
+                                /*in1_k_stride=*/in1_block_w);
 
 #endif  // SKIP_COMPUTE
 
@@ -816,7 +827,7 @@ void kernel_main() {
                     reconfig_data_format_srca(mm_partials_dfb_id, in1_dfb_id);
 #endif
                     // reconfigure init for matmul
-                    matmul_block_init(
+                    matmul_block_init<row_mop>(
                         in0_dfb_id, in1_dfb_id, in1_transpose_tile, out_subblock_w, out_subblock_h, in0_block_w);
                 }
             }
