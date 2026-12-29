@@ -70,7 +70,7 @@ cd tt-metal
 git submodule update --init --depth 1 tt_metal/third_party/umd tt_metal/third_party/tracy tt_metal/third_party/tt-cluster-descriptors
 ```
 
-**2. 카드용 컴파일러 만들기.** Tenstorrent는 리눅스용만 내놓습니다. [`sfpi/`](sfpi)의 스크립트가 Tenstorrent의 7.88.0 소스를
+**2. 카드용 컴파일러 만들기.** Tenstorrent는 리눅스용만 내놓습니다. [`sfpi/`](sfpi)의 스크립트가 Tenstorrent의 8.7.0 소스를
 받고, [작은 패치](sfpi/windows-host.patch)를 넣고, 윈도우에서 도는 컴파일러를 만듭니다. PC에 아무것도 설치하지 않고 모두
 `~/sfpi-win-8.7.0`에 둡니다. WSL에서 `windows/sfpi` 폴더로 가서 실행합니다.
 
@@ -223,25 +223,21 @@ Llama, Qwen3, DeepSeek)과 학습 도구는 라이브러리가 더 필요합니�
 
 ## 시험한 것
 
-PC 한 대, p150a 한 장에서 확인했습니다(펌웨어 19.18, 코어 120개, tt-wind 100.4.8.0, PCIe Gen4 x4, 윈도우 11).
+PC 한 대, p150a 한 장에서 이 판(0.86)으로 확인했습니다(펌웨어 19.18, 코어 120개 가운데 계산에 110개, tt-wind 100.4.8.0,
+PCIe Gen4 x4, 윈도우 11).
 
 | 부분 | 돌려 본 것 | 결과 |
 |---|---|---|
-| TT-Metalium | 예제 프로그램 14개 | 모두 통과 |
-| TT-NN | 8192 x 8192까지의 행렬 곱셈을 PC의 답과 비교 | 맞음. 짧게 돌렸을 때 120~128 TFLOPS(HiFi4, 가장 정밀한 계산 방식) |
-| TT-NN | 카드 메모리 32.2GB를 채운 뒤 모두 되읽기 | 틀린 값 없음 |
-| TT-NN | TT-NN으로 다시 쓴 AI 모델 multilingual-e5-base(문장을 숫자로 바꾸는 모델) | 맞음. 1초에 문장 3500~4100개 |
-| TT-LLK | 시험 2,334개. Blackhole용 시험 함수마다 6개까지 무작위로 뽑음 | 아래 표 |
+| TT-NN | Tenstorrent의 시험 파일 106개: 합성곱, 정규화, 행렬 곱, 풀링, 줄이기, 어텐션 | 12,372개 통과, 원본이 "실패하는 것이 맞다"고 표시해 둔 193개 실패, 1,602개 건너뜀. 12개 파일에서 109개 실패, 파일 하나는 없는 꾸러미가 필요함([아래](#안-되는-것)). 옛 판(0.81)도 새로 생긴 시험 두 개를 빼고는 모두 똑같이 틀리고, 15개를 더 틀림 |
+| TT-NN | 연산 119개를 PC의 FP64 답과 견주며 옛 판(0.81)과 번갈아 두 번 잼 | 가운데값 1.05배 빠름, 덜 정확해진 것 없음. 원소별 함수 2.3~5.9배, BFP8로 바꾸기 17~20배, FP32 softmax 오차 1.4e-3 → 7.7e-8 |
+| TT-LLK | 시험 1,251개. Blackhole용 시험 함수 750개에서 두 개씩 | 1,141개 통과, 원본이 예상한 대로 1개 실패, 108개 건너뜀, 1개 실패(아래) |
+| TT-Train | 어텐션, 마스크, 고정한 가중치, GPT-2의 시험 | 모두 통과 |
+| TT-Train | 어텐션과 교차 엔트로피 손실을 FP64와 비교 | 숫자는 [바뀐 것](changes.ko.md#7-정확도를-지키는-어텐션)에 있음 |
+| 가짜 카드의 TT-NN | 코어 130, 120, 110, 110개(마지막은 가운데 열이 빠짐) 격자에서 연산 12가지 | 프로그램을 모두 만들어 보냄. 가짜 카드는 계산하지 않음 |
 
-TT-LLK 시험은 모두 264,342개이고, 2,334개는 그 일부를 뽑은 것입니다. 전체를 돌려 보지는 않았습니다.
-
-| | 개수 |
-|---|---|
-| 통과 | 2,111 |
-| 원본이 "실패하는 것이 맞다"고 표시해 둔 대로 실패(`xfail`) | 9 |
-| 원본의 규칙에 따라 건너뜀 | 178 |
-| 컴파일 안 됨: `test_deepseek_moe_gate.py`. 경로가 260자를 넘음 | 27 |
-| 실패. 카드의 계산이 틀린 것은 하나도 없음([목록](#안-되는-것)) | 9 |
+옛 판(0.81)에서도 확인한 것: TT-Metalium 예제 프로그램 14개; 8192 x 8192까지의 행렬 곱셈을 PC의 답과 비교, 짧게 돌렸을 때
+120~128 TFLOPS(HiFi4, 가장 정밀한 계산 방식); 카드 메모리 32.2GB를 채운 뒤 모두 되읽기; TT-NN으로 다시 쓴 AI 모델
+multilingual-e5-base(문장을 숫자로 바꾸는 모델), 1초에 문장 3500~4100개.
 
 확인하지 못한 것: p100, p300, 카드 여러 장, 윈도우 10, 몇 시간을 넘는 연속 계산, 글을 쓰는 언어 모델, TT-NN의 나머지 함수 하나하나.
 
@@ -251,13 +247,21 @@ TT-LLK 시험은 모두 264,342개이고, 2,334개는 그 일부를 뽑은 것�
 - 이 꾸러미만으로 PyTorch 모델을 그대로 돌리는 것. 이 위에 [윈도우용 TT-Forge](https://github.com/SoakLab/tt-forge/blob/windows/windows/README.ko.md)를
   깔면 모델을 고치지 않고 돌릴 수 있습니다. 커널을 파이썬으로 직접 쓰려면
   [윈도우용 TT-Lang](https://github.com/SoakLab/tt-lang/blob/windows/windows/README.ko.md)을 씁니다.
-- TT-LLK 시험 가운데:
-  - `test_deepseek_moe_gate.py`는 컴파일되지 않습니다. 헤더 하나가 `../`를 일곱 번 붙여 다른 헤더를 부르는데, 폴더를 어디에 두어도
-    그 경로가 260자를 넘습니다.
-  - `test_eltwise_unary_sfpu_polygamma_order`는 이 버전의 원본에 없는 인자를 넘깁니다. 윈도우와 상관없습니다.
-  - 속도 보고서의 바로가기 `perf_data/latest`는 관리자이거나 윈도우의 개발자 모드일 때만 만들 수 있습니다. 시험 세 개가 이것을
-    찾습니다. 보고서 자체는 만들어집니다.
-  - 도구를 검사하는 시험 두 개는 리눅스식 경로를 기대하고, 하나는 `junitparser` 꾸러미가 있어야 합니다.
+- 이 카드에서 틀리는 Tenstorrent의 시험. 모두 옛 판(0.81)으로도 같은 상태에서 돌려 보았습니다:
+  - 옛 판에서도 똑같이 틀리는 것:
+    - `test_softmax.py`: BFLOAT8_B 입력 72가지와 `test_softmax_large_kernel_block_size`. 72가지는 BF16 입력의 softmax와
+      견줍니다. -1000~1000의 값을 BFP8(숫자 16개가 지수를 나눠 씀)로 담으면 줄의 56~62%에서 가장 큰 값의 자리가 바뀝니다.
+      카드에 담긴 BFP8 값의 softmax와 견주면 결과가 맞습니다(PCC 0.99999).
+    - `test_matmul.py` 8, `test_distributed_layernorm_sharded.py` 4, `test_reduction.py` 4, `test_addmm.py` 1, `test_ema.py` 1,
+      `test_moe.py` 1, `test_reduction_program_cache.py` 1: 오차가 한도를 넘음.
+    - `test_reduction_mean.py` 8, `test_row_major_reduce.py` 4, `test_sum.py` 2: 옛 판은 이것들과 15개를 더 틀림.
+  - `test_batch_norm.py`: FP32 두 가지가 1e-6까지 허용되는 곳에서 1.9e-6 틀림. 옛 판에는 이런 시험이 없음.
+  - `test_eltwise_softmax_in_place.py`는 IPython 꾸러미가 있어야 합니다. 이 PC에는 깔지 않았습니다.
+- TT-LLK 시험: `test_sfpu_ternary_approx_after_lreg_clobber`의 Float16_b, 16비트 대상 레지스터 경우가 2.2e-8을 냅니다.
+  원본이 PyTorch 2.9.1로 잰 한도는 반올림 단계를 하나도 허용하지 않습니다. 이 PC는 PyTorch 2.16이고 입력은 무작위라, 그것이
+  까닭이라는 것은 짐작입니다. 옛 판은 같은 기능의 옛 시험을 통과합니다.
+- TT-LLK 속도 보고서의 바로가기 `perf_data/latest`는 관리자이거나 윈도우의 개발자 모드일 때만 만들 수 있습니다(옛 판에서 찾음).
+  보고서 자체는 만들어집니다.
 
 ## 문제가 생겼을 때
 

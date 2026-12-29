@@ -228,25 +228,21 @@ This branch also changes TT-Train itself, for Linux as well:
 
 ## What has been tested
 
-On one PC with one p150a (firmware 19.18, 120 cores, tt-wind 100.4.8.0, PCIe Gen4 x4, Windows 11):
+On one PC with one p150a (firmware 19.18, 120 cores of which 110 calculate, tt-wind 100.4.8.0, PCIe Gen4 x4, Windows 11),
+with this version (0.86):
 
 | Part | What was run | Result |
 |---|---|---|
-| TT-Metalium | 14 of its example programs | all passed |
-| TT-NN | products of matrices up to 8192 x 8192, compared with the PC | correct, 120 to 128 TFLOPS in short runs (HiFi4) |
-| TT-NN | 32.2 GB of the card's memory filled and read back | no wrong value |
-| TT-NN | the AI model multilingual-e5-base, rewritten for TT-NN | correct, 3500 to 4100 sentences a second |
-| TT-LLK | 2,334 tests: up to 6, chosen at random, from every test function for Blackhole | see below |
+| TT-NN | 106 test files of Tenstorrent: convolutions, normalizations, matrix products, pooling, reductions, attention | 12,372 passed, 193 failed as upstream expects, 1,602 skipped. 109 failed in 12 files, and one file needs a package that is missing ([below](#what-does-not-work)). Version 0.81 fails all of them in the same way, except two cases of a new test, and 15 more |
+| TT-NN | 119 operations, each against the PC in FP64, alternated twice with version 0.81 | median 1.05 times as fast, none less exact. Element-wise functions 2.3 to 5.9 times, conversion to BFP8 17 to 20 times, FP32 softmax exact to 7.7e-8 instead of 1.4e-3 |
+| TT-LLK | 1,251 tests: two from each of 750 test functions for Blackhole | 1,141 passed, 1 failed as upstream expects, 108 skipped, 1 failed (below) |
+| TT-Train | the tests of attention, masks, frozen weights and GPT-2 | all passed |
+| TT-Train | attention and the cross entropy loss against FP64 | [the changes](changes.md#7-attention-that-stays-precise) give the numbers |
+| TT-NN on simulated cards | 12 operations on grids of 130, 120, 110 and 110 cores (the last with a missing middle column) | all programs were made and sent; a simulated card does not calculate |
 
-The 2,334 tests of TT-LLK are a sample of 264,342. The whole set was not run.
-
-| | Tests |
-|---|---|
-| Passed | 2,111 |
-| Failed as upstream expects (marked `xfail`) | 9 |
-| Skipped by upstream's own rules | 178 |
-| Did not compile: `test_deepseek_moe_gate.py`, because of a path of more than 260 characters | 27 |
-| Failed, none of them because of a wrong calculation on the card ([list](#what-does-not-work)) | 9 |
+Version 0.81 also passed: 14 example programs of TT-Metalium; matrix products up to 8192 x 8192 against the PC, 120 to 128
+TFLOPS in short runs (HiFi4); 32.2 GB of the card's memory filled and read back; the AI model multilingual-e5-base,
+rewritten for TT-NN, 3500 to 4100 sentences a second.
 
 Not tested: p100, p300, several cards, Windows 10, runs of more than a few hours, language models that write text, the
 rest of TT-NN's functions one by one.
@@ -257,14 +253,22 @@ rest of TT-NN's functions one by one.
 - PyTorch models as they are, with this package alone. [TT-Forge for Windows](https://github.com/SoakLab/tt-forge/tree/windows/windows)
   runs them on top of it without rewriting, and
   [TT-Lang for Windows](https://github.com/SoakLab/tt-lang/tree/windows/windows) is for writing your own kernels in Python.
-- Tests of TT-LLK:
-  - `test_deepseek_moe_gate.py` does not compile. One of its headers includes another one with seven times `../`, and the
-    path becomes longer than 260 characters, wherever the folder is.
-  - `test_eltwise_unary_sfpu_polygamma_order` calls a helper with an argument that the helper does not have in this
-    version of upstream. That is not related to Windows.
-  - The shortcut `perf_data/latest` of the performance reports can be made only by an administrator or in the developer
-    mode of Windows. Three tests look for it. The reports themselves are written.
-  - Two tests of the tools expect paths as Linux writes them, and one needs the package `junitparser`.
+- Tests of Tenstorrent that fail on this card. Each was run with version 0.81 in the same state too:
+  - With version 0.81 in the same way:
+    - `test_softmax.py`: 72 cases with BFLOAT8_B input, and `test_softmax_large_kernel_block_size`. The 72 compare with
+      softmax of the BF16 input. With inputs from -1000 to 1000, BFP8, where 16 numbers share an exponent, moves the
+      largest value of 56 to 62% of the rows. Against softmax of the BFP8 values that the card holds, the result is right
+      (PCC 0.99999).
+    - `test_matmul.py` 8, `test_distributed_layernorm_sharded.py` 4, `test_reduction.py` 4, `test_addmm.py` 1,
+      `test_ema.py` 1, `test_moe.py` 1, `test_reduction_program_cache.py` 1: errors above their limits.
+    - `test_reduction_mean.py` 8, `test_row_major_reduce.py` 4, `test_sum.py` 2: version 0.81 fails these and 15 more.
+  - `test_batch_norm.py`: two FP32 cases are 1.9e-6 off where 1e-6 is allowed. Version 0.81 has no such test.
+  - `test_eltwise_softmax_in_place.py` needs the package IPython, which was not installed here.
+- Tests of TT-LLK: `test_sfpu_ternary_approx_after_lreg_clobber` with Float16_b and a 16-bit destination gives 2.2e-8
+  where its limit, measured by upstream with PyTorch 2.9.1, allows no rounding step at all. This PC has PyTorch 2.16, and
+  the inputs are random; that this is the reason is a guess. Version 0.81 passes its older test.
+- The shortcut `perf_data/latest` of the performance reports of TT-LLK can be made only by an administrator or in the
+  developer mode of Windows (found with version 0.81). The reports themselves are written.
 
 ## When something goes wrong
 
