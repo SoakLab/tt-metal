@@ -15,6 +15,7 @@
 #include "metal/common/program_utils.hpp"
 #include "metal/common/sdpa_work_split.hpp"
 #include "sdpa_bw_kv_device_operation.hpp"
+#include "sdpa_bw_rows.hpp"
 
 namespace {
 
@@ -26,6 +27,13 @@ constexpr auto kWriterKernelPath =
 
 constexpr auto kComputeKernelPath =
     "tt-train/sources/ttml/metal/ops/sdpa_bw/device/kernels/compute/sdpa_bw_kv_compute_kernel.cpp";
+
+// Row-batched variants, used without a causal mask (see the row batching below)
+constexpr auto kRowsReaderKernelPath =
+    "tt-train/sources/ttml/metal/ops/sdpa_bw/device/kernels/dataflow/sdpa_bw_kv_rows_reader_kernel.cpp";
+
+constexpr auto kRowsComputeKernelPath =
+    "tt-train/sources/ttml/metal/ops/sdpa_bw/device/kernels/compute/sdpa_bw_kv_rows_compute_kernel.cpp";
 
 // Reader runtime args (fixed order — u_scaler slot always present, 0 when absent; attn_output removed)
 constexpr uint32_t kReaderGradOutputIdx = 0;
@@ -238,6 +246,19 @@ tt::tt_metal::ProgramDescriptor SDPABackwardKVProgramFactory::create_descriptor(
     const uint32_t block_size_q = get_block_size(qWt, 4U);
     const uint32_t block_size_v = get_block_size(vWt, 4U);
 
+    // -------------------------------------------------------------------------
+    // Row batching: without a causal mask every row of K and V needs all of Q and dO, and the one-row kernels read them
+    // from DRAM once per row. ROWS_PER_PASS rows share one stream of them instead. For self-attention with both grad_K
+    // and grad_V, which the row kernels compute; everything else takes the one-row kernels. 1 (TTML_SDPA_BW_ROWS)
+    // selects them too.
+    // -------------------------------------------------------------------------
+    const bool rows_fit =
+        args.mask_type != AttentionMaskType::Causal && compute_grad_key && compute_grad_value && St == Kt;
+    const uint32_t rows_per_pass = rows_fit ? sdpa_bw_rows_per_pass() : 1U;
+    const bool batch_rows = rows_per_pass > 1U;
+    const uint32_t row_tiles = batch_rows ? rows_per_pass : 1U;  // per-row state is held for a whole pass
+    const uint32_t stream_rows = batch_rows ? 8U : 2U;           // depth of the streamed side
+
     const auto data_format = input_data_format;
     const auto precise_data_format = tt::DataFormat::Float32;
 
@@ -245,26 +266,30 @@ tt::tt_metal::ProgramDescriptor SDPABackwardKVProgramFactory::create_descriptor(
     // 2) Create and configure circular buffers
     // -------------------------------------------------------------------------
 
-    desc.cbs.push_back(
-        make_cb_descriptor(all_cores, kGradOutputCbIndex, data_format, bfloat16_single_tile_size_bytes, 2 * vWt));
+    desc.cbs.push_back(make_cb_descriptor(
+        all_cores, kGradOutputCbIndex, data_format, bfloat16_single_tile_size_bytes, stream_rows * vWt));
 
     desc.cbs.push_back(
-        make_cb_descriptor(all_cores, kQueryCbIndex, data_format, bfloat16_single_tile_size_bytes, 2 * qWt));
+        make_cb_descriptor(all_cores, kQueryCbIndex, data_format, bfloat16_single_tile_size_bytes, stream_rows * qWt));
 
     desc.cbs.push_back(
-        make_cb_descriptor(all_cores, kKeyCbIndex, data_format, bfloat16_single_tile_size_bytes, 2 * kWt));
+        make_cb_descriptor(all_cores, kKeyCbIndex, data_format, bfloat16_single_tile_size_bytes, 2 * row_tiles * kWt));
 
     // V only feeds dP = dO @ V^T, which only grad_K uses.
     if (compute_grad_key) {
-        desc.cbs.push_back(
-            make_cb_descriptor(all_cores, kValueCbIndex, data_format, bfloat16_single_tile_size_bytes, 2 * vWt));
+        desc.cbs.push_back(make_cb_descriptor(
+            all_cores, kValueCbIndex, data_format, bfloat16_single_tile_size_bytes, 2 * row_tiles * vWt));
     }
 
     // Create mask buffer if using attention mask from DRAM or generating causal mask on-the-fly
     // Not needed for AttentionMaskType::None
     if (args.mask_type != AttentionMaskType::None) {
         desc.cbs.push_back(make_cb_descriptor(
-            all_cores, kAttnMaskCbIndex, data_format, bfloat16_single_tile_size_bytes, 2 * kSingleTileBuffer));
+            all_cores,
+            kAttnMaskCbIndex,
+            data_format,
+            bfloat16_single_tile_size_bytes,
+            2 * row_tiles * kSingleTileBuffer));
     }
 
     desc.cbs.push_back(make_cb_descriptor(
@@ -272,42 +297,54 @@ tt::tt_metal::ProgramDescriptor SDPABackwardKVProgramFactory::create_descriptor(
         kIntermediatesCbIndex,
         precise_data_format,
         float32_single_tile_size_bytes,
-        2 * kNumOfIntermCBTiles));
+        stream_rows * kNumOfIntermCBTiles));
 
     // Utility buffers
     desc.cbs.push_back(make_cb_descriptor(
-        all_cores, kAttentionWeightsCbIndex, precise_data_format, float32_single_tile_size_bytes, kSingleTileBuffer));
+        all_cores,
+        kAttentionWeightsCbIndex,
+        precise_data_format,
+        float32_single_tile_size_bytes,
+        row_tiles * kSingleTileBuffer));
 
     // grad_V chain: P^T @ dO, accumulated in L1.
     if (compute_grad_value) {
         desc.cbs.push_back(make_cb_descriptor(
-            all_cores, kGradValueAccumCbIndex, precise_data_format, float32_single_tile_size_bytes, vWt));
+            all_cores, kGradValueAccumCbIndex, precise_data_format, float32_single_tile_size_bytes, row_tiles * vWt));
 
         desc.cbs.push_back(make_cb_descriptor(
             all_cores,
             kAttnWeightsTransposedCbIndex,
             precise_data_format,
             float32_single_tile_size_bytes,
-            kSingleTileBuffer));
+            row_tiles * kSingleTileBuffer));
     }
 
     // grad_K chain: dP = dO @ V^T, dS = P * (dP - u), dS^T @ Q, accumulated in L1.
     if (compute_grad_key) {
         desc.cbs.push_back(make_cb_descriptor(
-            all_cores, kGradKeyAccumCbIndex, precise_data_format, float32_single_tile_size_bytes, kWt));
+            all_cores, kGradKeyAccumCbIndex, precise_data_format, float32_single_tile_size_bytes, row_tiles * kWt));
 
         desc.cbs.push_back(make_cb_descriptor(
-            all_cores, kGradAttentionCbIndex, precise_data_format, float32_single_tile_size_bytes, kSingleTileBuffer));
+            all_cores,
+            kGradAttentionCbIndex,
+            precise_data_format,
+            float32_single_tile_size_bytes,
+            row_tiles * kSingleTileBuffer));
 
         desc.cbs.push_back(make_cb_descriptor(
             all_cores,
             kGradScoresTransposedCbIndex,
             precise_data_format,
             float32_single_tile_size_bytes,
-            kSingleTileBuffer));
+            row_tiles * kSingleTileBuffer));
 
         desc.cbs.push_back(make_cb_descriptor(
-            all_cores, kUScalarRowCbIndex, precise_data_format, float32_single_tile_size_bytes, kSingleTileBuffer));
+            all_cores,
+            kUScalarRowCbIndex,
+            precise_data_format,
+            float32_single_tile_size_bytes,
+            stream_rows * kSingleTileBuffer));
     }
 
     // Output gradient buffers (grad_query is computed by Q kernel, not KV kernel)
@@ -377,6 +414,10 @@ tt::tt_metal::ProgramDescriptor SDPABackwardKVProgramFactory::create_descriptor(
     if (compute_grad_value) {
         set_define_on_all(kComputeGradValueDefKey);
     }
+    if (batch_rows) {
+        reader_defines["ROWS_PER_PASS"] = std::to_string(rows_per_pass);
+        compute_defines["ROWS_PER_PASS"] = std::to_string(rows_per_pass);
+    }
 
     // Per-arch math fidelity. Wormhole has HW bug TT #38306: HiFi4 + fp32_dest_acc + matmul_block
     // corrupts FP32 dest accumulation, so we use HiFi3 there. Blackhole is unaffected and uses HiFi4.
@@ -402,8 +443,8 @@ tt::tt_metal::ProgramDescriptor SDPABackwardKVProgramFactory::create_descriptor(
     tt::tt_metal::TensorAccessorArgs(u_scaler_buffer).append_to(reader_compile_args);
 
     // Kernels are pushed in the order of the k*Kernel handles: reader, writer, then the compute kernels.
-    desc.kernels.push_back(
-        make_reader_kernel_descriptor(all_cores, reader_compile_args, reader_defines, kReaderKernelPath));
+    desc.kernels.push_back(make_reader_kernel_descriptor(
+        all_cores, reader_compile_args, reader_defines, batch_rows ? kRowsReaderKernelPath : kReaderKernelPath));
 
     // Writer compile-time arguments
     std::vector<uint32_t> writer_compile_args = {
@@ -425,8 +466,8 @@ tt::tt_metal::ProgramDescriptor SDPABackwardKVProgramFactory::create_descriptor(
 
     auto create_unpack_to_dest_mode = []() {
         std::vector<tt::tt_metal::UnpackToDestMode> mode(NUM_CIRCULAR_BUFFERS, tt::tt_metal::UnpackToDestMode::Default);
-        mode[tt::CBIndex::c_8] = tt::tt_metal::UnpackToDestMode::UnpackToDestFp32;  // kGradValueAccumCbIndex
-        mode[tt::CBIndex::c_9] = tt::tt_metal::UnpackToDestMode::UnpackToDestFp32;  // kGradKeyAccumCbIndex
+        mode[tt::CBIndex::c_8] = tt::tt_metal::UnpackToDestMode::UnpackToDestFp32;       // kGradValueAccumCbIndex
+        mode[tt::CBIndex::c_9] = tt::tt_metal::UnpackToDestMode::UnpackToDestFp32;       // kGradKeyAccumCbIndex
         mode[kIntermediatesCbIndex] = tt::tt_metal::UnpackToDestMode::UnpackToDestFp32;  // the lse, read exactly
         // P (c_10) is consumed only via copy-to-dest in the compute kernel (never through a
         // Src-register unpack), so unpack-to-dest keeps it at full FP32 through the
@@ -457,7 +498,7 @@ tt::tt_metal::ProgramDescriptor SDPABackwardKVProgramFactory::create_descriptor(
             all_cores,
             compute_args,
             compute_defines,
-            kComputeKernelPath,
+            batch_rows ? kRowsComputeKernelPath : kComputeKernelPath,
             /*fp32_dest_acc_en=*/true,
             create_unpack_to_dest_mode(),
             math_fidelity,
@@ -481,7 +522,7 @@ tt::tt_metal::ProgramDescriptor SDPABackwardKVProgramFactory::create_descriptor(
             core_group_1,
             compute_group_1_args,
             compute_defines,
-            kComputeKernelPath,
+            batch_rows ? kRowsComputeKernelPath : kComputeKernelPath,
             /*fp32_dest_acc_en=*/true,
             create_unpack_to_dest_mode(),
             math_fidelity,
@@ -506,7 +547,7 @@ tt::tt_metal::ProgramDescriptor SDPABackwardKVProgramFactory::create_descriptor(
                 core_group_2,
                 compute_group_2_args,
                 compute_defines,
-                kComputeKernelPath,
+                batch_rows ? kRowsComputeKernelPath : kComputeKernelPath,
                 /*fp32_dest_acc_en=*/true,
                 create_unpack_to_dest_mode(),
                 math_fidelity,
