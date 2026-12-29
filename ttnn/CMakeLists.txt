@@ -420,8 +420,11 @@ if(WITH_PYTHON_BINDINGS)
     # .. enable size optimizations
     nanobind_opt_size(ttnn)
 
-    # .. enable link time optimization
-    nanobind_lto(ttnn)
+    # .. enable link time optimization. Not on Windows: only the bindings would get it, and the linker would need about
+    # 10 GB of memory and several minutes for them.
+    if(NOT WIN32)
+        nanobind_lto(ttnn)
+    endif()
 
     # .. set the default symbol visibility to 'hidden'
     #nanobind_set_visibility(ttnn)
