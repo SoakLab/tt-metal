@@ -415,6 +415,12 @@ RunTimeOptions::RunTimeOptions() : system_kernel_dir("/usr/share/tenstorrent/ker
     // Touch it here as well to guarantee that it is initialized no later than RunTimeOptions construction.
     (void)get_trace_allocation_options();
 
+#ifdef _WIN32
+    // Pinning takes about 0.5 s per GB here, several times as long as the copy it saves. That pays only for memory that
+    // is transferred many times, so it is for those who set TT_METAL_PINNED_MEMORY_CACHE_LIMIT_BYTES.
+    this->pinned_memory_cache_limit_bytes = 0;
+#endif
+
 // Default assume package install path
 #ifdef TT_METAL_INSTALL_ROOT
     if (std::filesystem::is_directory(std::filesystem::path(TT_METAL_INSTALL_ROOT))) {
@@ -816,7 +822,7 @@ void RunTimeOptions::HandleEnvVar(EnvVarID id, const char* value) {
 
         // TT_METAL_PINNED_MEMORY_CACHE_LIMIT_BYTES
         // Maximum host memory bytes held by the pinned memory cache.
-        // Default: 4GB
+        // Default: 4GB, on Windows 0 (tensors are copied, not pinned)
         // Usage: export TT_METAL_PINNED_MEMORY_CACHE_LIMIT_BYTES=4294967296
         case EnvVarID::TT_METAL_PINNED_MEMORY_CACHE_LIMIT_BYTES: {
             std::string limit_value = trim_copy(value);
