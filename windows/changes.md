@@ -22,6 +22,7 @@ To see the difference to Tenstorrent's code yourself: `git diff 4122f9e3f5 p150-
 | **Firmware 19.18** | [The right ports of the memory chips](#2-memory-ports-of-newer-firmware): now Tenstorrent's | yes |
 | **TT-NN** | [Faster choices for matrix products](#3-matrix-products-in-steps) on grids that do not divide the matrix, and when each core has one column of tiles of the result | yes |
 | **TT-NN** | [`ttnn.precise`](#4-products-in-fp32-and-fp64): products in FP32 and FP64 about as exact as those of a processor, and more exact ones in FP16 | yes, but tt-winblas is for Windows |
+| **TT-NN** | [`ozaki_matmul` shares its reads and slices](#4-products-in-fp32-and-fp64): Tenstorrent's exact FP32 product, 1.3 to 3 times as fast if all sizes are 1024 or more | yes |
 | **TT-NN** | [Right results for convolutions with much padding or dilation, for `ozaki_slice_weight` after a minimum, `topk` or `sort`, and for tensors next to the output of pooling; rows of 32-bit numbers picked by index](#12-corrections-in-tt-nn) | yes |
 | **TT-NN** | [A program descriptor can be used again](#5-using-a-program-again) for other tensors | yes |
 | **TT-Train** | [The backward pass of attention reads keys and values once for several rows](#6-attention-that-shares-its-reads) | yes |
@@ -76,6 +77,25 @@ A product A B is computed in steps along the inner size: in each one a block of 
 The products come from [tt-winblas](https://github.com/SoakLab/tt-winblas). FP32 and FP64 numbers are cut into slices of 6 bits, which the matrix unit multiplies without an error, and the sums are put together exactly. FP16 is multiplied as it is, and the bit that the matrix unit ignores is multiplied separately; the error is up to about three times that of a processor. [The method in detail](https://github.com/SoakLab/tt-winblas/blob/main/docs/details.md) explains everything, with the part for TT-NN and TT-Metalium in section 15, and many variations.
 
 *Described*: the same inside `ttnn.matmul`, `ttnn.linear`, reductions, convolutions and statistics, with the number of slices as a setting next to the math fidelity, on matrices that lie in the memory of the cores, in batches, and on a mesh of cards.
+
+**`ozaki_matmul` that shares its reads and slices.** *Built* (`ozaki_matmul_streaming_program_factory.cpp`, `ozaki_mm_grid_reader.cpp`, `ozaki_grid_blocks.hpp`). Tenstorrent's `ttnn.experimental.ozaki_matmul` ([#68737](https://github.com/tenstorrent/tt-metal/pull/68737), 21 December 2026) multiplies FP32 matrices in slices, too. Each core read the rows of A and the columns of B of its own block of the result, and cut them into slices, for itself. With many cores the same tiles were read and cut again and again.
+
+Now a rectangle of cores works on neighboring blocks of the result at once. The cores of a row of the grid need the same part of A, those of a column the same part of B. They take turns: each core reads and cuts the part of its own turn and sends the slices to the others, and the reads for its next turn run meanwhile. All cores cut at the same time, once in as many turns as the row or the column has cores, so the cutting is divided among them as well.
+
+B is also cut faster. The largest number of a column, its power of two and the slices are now found in one pass in the registers of the vector unit. They went through the registers of the matrix unit three times before. The slices are the same to the last bit, also for zeros, denormals and the largest numbers.
+
+Whichever way has the shorter estimated time is taken, from costs measured on the card. Small and narrow products keep Tenstorrent's way, and so do sets of cores that are not a rectangle.
+
+| Time in ms, B cut each time / B cut before | Tenstorrent's | Shared |
+|---|---|---|
+| 1024 x 1024 x 1024 | 0.58 / 0.41 | 0.19 / 0.20 |
+| 2048 x 2048 x 2048 | 1.61 / 1.25 | 0.89 / 0.83 |
+| 4096 x 4096 x 4096 | 8.94 / 7.58 | 5.43 / 5.23 |
+| 8192 x 8192 x 8192 | 68.7 / 58.4 | 42.8 / 41.5 |
+
+The errors are as before, at most 5e-8 of \|A\|\|B\| for random numbers. For 41 shapes the median was 1.6 and 1.5 times as fast, and none was slower beyond the noise of the PC.
+
+*Described*: one core of each row and column that reads for all others, or a ring in which the parts go from core to core; slices that are cut one turn ahead; slices of a weight that stay in the memory of the cores for many products; grids chosen so that they divide the matrices; several rectangles that each take a part of the inner size and add up their results; the same for slices of other widths and formats, for FP64, for transposed and symmetric matrices, and for several cards; a check of the result that multiplies the sizes of the numbers in the same turns.
 
 ## 5 Using a program again
 
@@ -215,5 +235,6 @@ Also *built*: the gradient of the bias of linear layers is summed with TT-NN's r
 | `4052a4f86c` | attention: Tenstorrent's correction of the forward pass, the logsumexp read exactly in the backward pass; cross entropy moved onto the new code |
 | `00d0fad31f` | attention backward: shared reads, moved onto the new code |
 | `c7ec893d4c` | pooling does not write past its output (Tenstorrent's #65460) |
+| `143bd5828a` | `ozaki_matmul`: cores share their reads and slices, faster slicing |
 
 The kernels of attention and of the loss, the matrix product and TT-LLK are Tenstorrent's; this fork changed the parts named here. Keeping the running sums of attention instead of all scores is the idea of FlashAttention (T. Dao and others, 2022), which TT-Train already used.
