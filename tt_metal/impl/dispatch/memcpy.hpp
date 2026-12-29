@@ -11,8 +11,8 @@
 
 #include "vector_aligned.hpp"
 
-#if defined(__x86_64__) || defined(__i386__)
-#include <emmintrin.h>
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64)
+#include <immintrin.h>
 #endif
 
 #define LOAD_STREAM_32()                                                               \
@@ -51,7 +51,7 @@ namespace tt::tt_metal {
 // Benchmarked to be approximately 1.4x - 1.8x faster than std::memcpy
 // TODO: Revisit this w/ regard to possibly eliminating min sizes and orphan writes at the end
 // TODO: ditto alignment issues
-#if defined(__x86_64__) || defined(__i386__)
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64)
 template <bool debug_sync = false>
 void memcpy_to_device(void* __restrict dst, const void* __restrict src, size_t n) {
     // Ensure destination is properly aligned for optimal SIMD performance
@@ -149,8 +149,7 @@ void memcpy_to_device(void* __restrict dst, const void* __restrict src, size_t n
     }
 }
 #else
-// Fallback implementation for non-x86 architectures (and MSVC, which does not define
-// __x86_64__; wiring MSVC onto the streaming-store path above is a future optimization).
+// Fallback implementation for non-x86 architectures
 // Uses standard memcpy since SIMD optimizations aren't available
 template <bool debug_sync = false>
 #if defined(__GNUC__) || defined(__clang__)
