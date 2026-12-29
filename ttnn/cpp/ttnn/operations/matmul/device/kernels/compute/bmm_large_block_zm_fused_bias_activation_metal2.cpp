@@ -22,9 +22,7 @@
 
 #include "api/compute/eltwise_binary.h"
 #include "experimental/kernel_args.h"
-#if defined(SFPU_ACTIVATION) || defined(FUSE_BIAS_SFPU)
-#include "bmm_fused_activation.hpp"
-#endif
+#include "bmm_pack_rounding.hpp"
 
 // This is the Metal 2.0 fork of bmm_large_block_zm_fused_bias_activation.cpp, which still sits
 // beside it and still serves the matmul factories that have not been ported. Changes to either
@@ -331,6 +329,8 @@ void kernel_main() {
     static_assert(!last_subblock_padded, "a narrowed last in1 subblock (padded per_core_N) is not supported on Quasar");
 #endif
 
+    round_before_pack_init<untilize_mode_out_dfb_id>();
+
 #ifdef SFPU_ACTIVATION
     constexpr KernelActivation activation_type = static_cast<KernelActivation>(get_arg(args::activation_type));
     constexpr auto activation_param0 = get_arg(args::activation_param0);
@@ -516,13 +516,22 @@ void kernel_main() {
                                 mm_out_dfb.reserve_back(out_subblock_num_tiles);
 
 #if defined SFPU_ACTIVATION and not defined FUSE_BIAS
+                                if constexpr (rounds_before_pack(mm_out_dfb_id)) {
+                                    // The rounding of the subblock before took the registers.
+                                    ActivationInitHelper<activation_type, activation_param0, activation_param1>::init();
+                                }
                                 apply_activation_from_pack<
                                     activation_type,
                                     activation_param0,
                                     activation_param1,
                                     activation_param2>(out_subblock_num_tiles);
+                                round_before_pack<mm_out_dfb_id>(out_subblock_num_tiles);
 #else
-                                tile_regs_wait();
+#ifdef FUSE_BIAS
+                                wait_and_round_before_pack<mm_out_dfb_id, false>(out_subblock_num_tiles);
+#else
+                                wait_and_round_before_pack<mm_out_dfb_id>(out_subblock_num_tiles);
+#endif
 #endif
 
 #if defined FP32_DEST_ACC_EN or defined PACKER_L1_ACC
@@ -549,7 +558,7 @@ void kernel_main() {
                             } else {
                                 tile_regs_commit();
                                 mm_partials_dfb.reserve_back(out_subblock_num_tiles);
-                                tile_regs_wait();
+                                wait_and_round_before_pack<mm_partials_dfb_id, false>(out_subblock_num_tiles);
 
 #ifdef PACKER_L1_ACC
                                 if (block == 0) {  // no accumulation for first iteration
@@ -702,6 +711,8 @@ void kernel_main() {
                             }
 #endif
                             pack_sfpu_end();
+                            round_before_pack_init<untilize_mode_out_dfb_id>();
+                            round_before_pack<untilize_mode_out_dfb_id>(count);
                             for (uint32_t t = 0; t < count; t++) {
                                 pack_tile<true>(t, untilize_mode_out_dfb_id, first + t);
                             }
@@ -774,13 +785,18 @@ void kernel_main() {
                         untilize_mode_out_dfb.reserve_back(out_subblock_num_tiles);
 
 #ifdef SFPU_ACTIVATION
+                        if constexpr (rounds_before_pack(untilize_mode_out_dfb_id)) {
+                            // The rounding of the subblock before took the registers.
+                            ActivationInitHelper<activation_type, activation_param0, activation_param1>::init();
+                        }
                         apply_activation_from_pack<
                             activation_type,
                             activation_param0,
                             activation_param1,
                             activation_param2>(out_subblock_num_tiles);
+                        round_before_pack<untilize_mode_out_dfb_id>(out_subblock_num_tiles);
 #else
-                        tile_regs_wait();
+                        wait_and_round_before_pack<untilize_mode_out_dfb_id>(out_subblock_num_tiles);
 #endif
                         for (uint32_t i = 0; i < out_subblock_num_tiles; i++) {
                             pack_tile(i, untilize_mode_out_dfb_id);

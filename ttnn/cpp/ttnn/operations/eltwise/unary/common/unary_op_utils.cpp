@@ -4,6 +4,7 @@
 
 #include "unary_op_utils.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -1491,7 +1492,21 @@ std::string unary_runtime_scalar_name(uint32_t index) { return fmt::format("sfpu
 std::map<std::string, std::string> get_unary_chain_defines(
     const std::vector<EltwiseUnaryWithParam>& op_chain, DataType input_dtype, std::vector<uint32_t>& scalars) {
     RuntimeScalars runtime_scalars{.arg_format = "get_arg(args::sfpu_scalar{})"};
-    auto defines = get_block_defines(op_chain, "0", "0", input_dtype, &runtime_scalars);
+    // The packer cuts the low bits off when it makes BFLOAT4_B, which shrinks the results. A cast at the end of the
+    // chain rounds them to values that the packer keeps. Ops with a kernel of their own don't run the chain.
+    const bool rounds_to_bfp4 = input_dtype == DataType::BFLOAT4_B && !op_chain.empty() &&
+                                !uses_dedicated_compute_kernel(op_chain[0].type(), input_dtype) &&
+                                std::ranges::none_of(op_chain, [](const EltwiseUnaryWithParam& op) {
+                                    return op.type() == UnaryOpType::TYPECAST || op.type() == UnaryOpType::BITCAST;
+                                });
+    std::vector<EltwiseUnaryWithParam> rounded_chain;
+    if (rounds_to_bfp4) {
+        rounded_chain = op_chain;
+        rounded_chain.push_back(
+            {UnaryOpType::TYPECAST, {static_cast<int>(DataType::BFLOAT16), static_cast<int>(DataType::BFLOAT4_B)}});
+    }
+    auto defines =
+        get_block_defines(rounds_to_bfp4 ? rounded_chain : op_chain, "0", "0", input_dtype, &runtime_scalars);
     scalars = std::move(runtime_scalars.values);
     return defines;
 }

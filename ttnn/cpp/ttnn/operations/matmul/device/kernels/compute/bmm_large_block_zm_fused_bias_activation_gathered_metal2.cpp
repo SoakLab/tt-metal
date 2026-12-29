@@ -29,9 +29,7 @@
 #include "experimental/kernel_args.h"
 #include "ttnn/operations/matmul/device/kernels/gather_in0_shard_k.hpp"
 
-#ifdef SFPU_ACTIVATION
-#include "bmm_fused_activation.hpp"
-#endif
+#include "bmm_pack_rounding.hpp"
 
 // Moves in1's front past num_blocks K-blocks without reading them, once they are published. One K-block
 // at a time: in1's ring holds whole K-blocks, so no single pop then runs past its end.
@@ -130,6 +128,7 @@ void kernel_main() {
     DataflowBuffer mm_out_dfb(mm_out_dfb_id);
     DataflowBuffer mm_partials_dfb(mm_partials_dfb_id);
 
+    round_before_pack_init<mm_out_dfb_id>();
 #ifdef SFPU_ACTIVATION
     ActivationInitHelper<activation_type, activation_param0, activation_param1>::init();
 #endif
@@ -223,13 +222,18 @@ void kernel_main() {
                     mm_out_dfb.reserve_back(out_subblock_num_tiles);
 
 #if defined SFPU_ACTIVATION
+                    if constexpr (rounds_before_pack(mm_out_dfb_id)) {
+                        // The rounding of the subblock before took the registers.
+                        ActivationInitHelper<activation_type, activation_param0, activation_param1>::init();
+                    }
                     apply_activation_from_pack<
                         activation_type,
                         activation_param0,
                         activation_param1,
                         activation_param2>(out_subblock_num_tiles);
+                    round_before_pack<mm_out_dfb_id>(out_subblock_num_tiles);
 #else
-                    tile_regs_wait();
+                    wait_and_round_before_pack<mm_out_dfb_id>(out_subblock_num_tiles);
 #endif
 
 #if defined FP32_DEST_ACC_EN or defined PACKER_L1_ACC
@@ -257,7 +261,7 @@ void kernel_main() {
                     tile_regs_commit();
                     // Move partial result to interm buffer
                     mm_partials_dfb.reserve_back(out_subblock_num_tiles);
-                    tile_regs_wait();
+                    wait_and_round_before_pack<mm_partials_dfb_id, false>(out_subblock_num_tiles);
 
 #ifdef PACKER_L1_ACC
                     if (block == 0) {  // no accumulation for first iteration

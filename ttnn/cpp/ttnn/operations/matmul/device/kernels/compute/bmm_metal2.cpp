@@ -13,6 +13,7 @@
 #include "api/compute/compute_kernel_hw_startup.h"
 #include "api/dataflow/dataflow_buffer.h"
 #include "experimental/kernel_args.h"
+#include "bmm_pack_rounding.hpp"
 
 using std::uint32_t;
 
@@ -33,6 +34,7 @@ void kernel_main() {
     DataflowBuffer out_dfb(dfb::out);
 
     matmul_init(dfb::in0, dfb::in1);
+    round_before_pack_init<dfb::out>();
 
     // the simplest possible version of outer product blocked matmul
     // the reader is expected to read the A's and B's tile rows and tile columns for each output tile
@@ -55,7 +57,7 @@ void kernel_main() {
 
                 out_dfb.reserve_back(onetile);
 
-                tile_regs_wait();
+                wait_and_round_before_pack<dfb::out>(onetile);
                 pack_tile(0, dfb::out);
                 tile_regs_release();
 

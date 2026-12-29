@@ -618,6 +618,21 @@ ComputeActivations get_compute_activations(
             unary::UnaryOpType::TYPECAST,
             {static_cast<int>(chain_dtype), static_cast<int>(c_dtype)},
         });
+        chain_dtype = c_dtype;
+    }
+
+    // The packer cuts the low bits off when it makes BFLOAT4_B, which shrinks the results. The cast rounds them to
+    // values that the packer keeps.
+    const bool ends_in_cast = !post_activations.empty() &&
+                              post_activations.back().type() == unary::UnaryOpType::TYPECAST &&
+                              unary::utils::typecast_target_dtype(post_activations.back()) == c_dtype;
+    if (c_dtype == DataType::BFLOAT4_B && !ends_in_cast && !operation_attributes.is_quant_op &&
+        (tt::tt_metal::is_floating_point(chain_dtype) || is_integer_division)) {
+        const bool from_float32 = chain_dtype == DataType::FLOAT32 || is_integer_division;
+        post_activations.push_back({
+            unary::UnaryOpType::TYPECAST,
+            {static_cast<int>(from_float32 ? DataType::FLOAT32 : DataType::BFLOAT16), static_cast<int>(c_dtype)},
+        });
     }
     return activations;
 }
