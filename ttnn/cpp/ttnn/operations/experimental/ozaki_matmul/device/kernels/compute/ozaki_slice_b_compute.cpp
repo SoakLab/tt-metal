@@ -46,13 +46,6 @@ void kernel_main() {
 #else
         copy_tile(cb_weight_in, 0, 0);
 #endif
-        OZ_COLMAX_BCAST_DST0();
-        OZ_POW2_SCALE_DST0();
-#if TRANSPOSE_B
-        transpose_tile(cb_weight_in, 0, 0);
-#else
-        copy_tile(cb_weight_in, 0, 0);
-#endif
         OZ_SLICE_B_POW2(num_slices, bits_per_slice);
         tile_regs_commit();
 

@@ -12,18 +12,16 @@
 // Helpers provided in this header:
 //   1. `cfg_binop_macro` / `binop_macro_d`: 2-cycle/vector in-place binary tile op (-=, +=, *=)
 //      using Blackhole's `SFPLOADMACRO` pipeline and the 12-instruction replay buffer.
-//   2. `colmax_abs_bcast_dst0`: per-column `max(|x|)` across all 32 rows of DEST[0], broadcast
-//      back to every row of DEST[0].
-//   3. `pow2_col_scale_from_dst0`: computes exact power-of-two scale `sb = 2^ceil(log2(max))`
-//      and `inv_sb = 1 / sb` from DEST[0] using IEEE-754 exponent bit arithmetic.
-//   4. `slice_b_pow2_tile`: decomposes DEST[0] into `NUM_SLICES` fixed-point `BITS_PER_SLICE`-bit
-//      slices with `sb` folded back in so bfloat16 storage is bit-exact.
-//   5. `gelu3_fp32` and `t2_gelu_tile`: two-phase reciprocal-free minimax polynomial GELU
+//   2. `slice_b_pow2_tile`: decomposes DEST[0] into `NUM_SLICES` fixed-point `BITS_PER_SLICE`-bit
+//      slices of each column, with the column's exact power-of-two scale `2^ceil(log2(max(|x|)))`
+//      folded back in so bfloat16 storage is bit-exact.
+//   3. `gelu3_fp32` and `t2_gelu_tile`: two-phase reciprocal-free minimax polynomial GELU
 //      matching CPU FP32 `erf`, runnable on either `TRISC_MATH` or `TRISC_PACK` (thread 2).
 
 #pragma once
 
 #include <cstdint>
+#include <utility>
 
 #if defined(TRISC_MATH)
 #include "sfpi.h"
@@ -255,8 +253,50 @@ inline void binop_macro_d_fast() {
 }
 #endif  // DISABLE_SFPLOADMACRO
 
-// Computes per-column `max(|x|)` across all 32 rows of DEST[0] and broadcasts the result
-// back to all 32 rows of DEST[0].
+// Slices rows `ROW` and `ROW + 4` of the current column stripe of DEST[0] (2 vectors) with the stripe's `scale` in
+// LREG0 and `inv_scale` in LREG1. The two vectors alternate, so no instruction waits for the result of the one before
+// it.
+template <int ROW, int BITS_PER_SLICE, int... SLICE_IDX>
+inline void slice_b_two_vectors(std::integer_sequence<int, SLICE_IDX...>) {
+    constexpr int kNumSlices = sizeof...(SLICE_IDX);
+    TTI_SFPLOAD(p_sfpu::LREG2, InstrModLoadStore::DEFAULT, ADDR_MOD_7, ROW);
+    TTI_SFPLOAD(p_sfpu::LREG3, InstrModLoadStore::DEFAULT, ADDR_MOD_7, ROW + 4);
+    TTI_SFPMUL(p_sfpu::LREG2, p_sfpu::LREG1, p_sfpu::LCONST_0, p_sfpu::LREG2, 0);
+    TTI_SFPMUL(p_sfpu::LREG3, p_sfpu::LREG1, p_sfpu::LCONST_0, p_sfpu::LREG3, 0);
+    (
+        [] {
+            constexpr bool kIsLast = SLICE_IDX + 1 == kNumSlices;
+            constexpr std::uint32_t kRoundConst =
+                __builtin_bit_cast(std::uint32_t, slice_rounding_const(BITS_PER_SLICE, SLICE_IDX));
+            constexpr std::uint32_t kOutRow = (kIsLast ? 0u : 3u + SLICE_IDX) * kDestRowsPerFp32Tile + ROW;
+            static_assert((kRoundConst & 0xFFFFu) == 0u);
+            // quantized = (residual + round_const) - round_const
+            TTI_SFPLOADI(p_sfpu::LREG6, sfpi::SFPLOADI_MOD0_FLOATB, kRoundConst >> 16);
+            TTI_SFPADD(p_sfpu::LREG2, p_sfpu::LCONST_1, p_sfpu::LREG6, p_sfpu::LREG4, 0);
+            TTI_SFPADD(p_sfpu::LREG3, p_sfpu::LCONST_1, p_sfpu::LREG6, p_sfpu::LREG5, 0);
+            TTI_SFPMAD(p_sfpu::LREG6, p_sfpu::LCONST_neg1, p_sfpu::LREG4, p_sfpu::LREG4, 0);
+            TTI_SFPMAD(p_sfpu::LREG6, p_sfpu::LCONST_neg1, p_sfpu::LREG5, p_sfpu::LREG5, 0);
+            if constexpr (!kIsLast) {
+                // residual -= quantized
+                TTI_SFPMAD(p_sfpu::LREG4, p_sfpu::LCONST_neg1, p_sfpu::LREG2, p_sfpu::LREG2, 0);
+                TTI_SFPMAD(p_sfpu::LREG5, p_sfpu::LCONST_neg1, p_sfpu::LREG3, p_sfpu::LREG3, 0);
+            }
+            TTI_SFPMUL(p_sfpu::LREG4, p_sfpu::LREG0, p_sfpu::LCONST_0, p_sfpu::LREG4, 0);
+            TTI_SFPMUL(p_sfpu::LREG5, p_sfpu::LREG0, p_sfpu::LCONST_0, p_sfpu::LREG5, 0);
+            TTI_SFPSTORE(p_sfpu::LREG4, InstrModLoadStore::DEFAULT, ADDR_MOD_7, kOutRow);
+            TTI_SFPSTORE(p_sfpu::LREG5, InstrModLoadStore::DEFAULT, ADDR_MOD_7, kOutRow + 4);
+        }(),
+        ...);
+}
+
+// Slices the FP32 weight tile in DEST[0] into `NUM_SLICES` fixed-point `BITS_PER_SLICE`-bit slices:
+//   - Finds the exact power of two `scale = 2^ceil(log2(max(|x|)))` of each column, within [2^-126, 2^126].
+//   - Normalizes the column into [-1, 1] by multiplying with `inv_scale = 1 / scale`.
+//   - Extracts each slice via the IEEE-754 rounding constant trick `(residual + c) - c`.
+//   - Multiplies every slice back by `scale` so each slice fits bit-exactly in bfloat16 (no separate scale tensor
+//     needed during matmul).
+//
+// Outputs: slices 0 .. NUM_SLICES-2 -> DEST[3 .. 3 + NUM_SLICES - 2]; final slice -> DEST[0].
 //
 // In DEST, a 32x32 tile is stored as four 16x16 faces:
 //   - Upper-left  (rows  0..15, cols  0..15): DEST rows  0..15
@@ -264,35 +304,28 @@ inline void binop_macro_d_fast() {
 //   - Lower-left  (rows 16..31, cols  0..15): DEST rows 32..47
 //   - Lower-right (rows 16..31, cols 16..31): DEST rows 48..63
 //
-// Each iteration handles one 8-column stripe spanning upper+lower faces (8 SFPI vectors total):
-//   1. Load all 8 vectors (rows 0..31 for this column stripe) and take `|x|`.
-//   2. Tree-reduce the 8 vectors down to 1 vector (`LREG0`) via `SFPSWAP(VEC_MIN_MAX)`.
-//   3. Transpose the 4 sub-rows packed inside `LREG0..3` (`SFPTRANSP`), reduce across those 4 rows
-//      into `LREG0`, replicate `LREG0` to `LREG1..3`, transpose back, and write to all 8 row slots.
-template <int DUMMY = 0>
-inline void colmax_abs_bcast_dst0() {
+// Each iteration handles one 8-column stripe spanning upper+lower faces (8 SFPI vectors total), which has one scale
+// per column, so nothing but the slices goes through DEST.
+template <int NUM_SLICES, int BITS_PER_SLICE>
+inline void slice_b_pow2_tile() {
+    static_assert(NUM_SLICES >= 1 && NUM_SLICES <= 6, "NUM_SLICES must be in [1, 6]");
+    constexpr auto kSlices = std::make_integer_sequence<int, NUM_SLICES>{};
     set_binop_addr_mods();
     // SFPSWAP must put the maximum in its first register. ttnn.min, topk and sort leave the opposite direction behind.
     ckernel::sfpu::_init_sfpu_config_reg();
-    constexpr std::uint32_t kUpperFaceRowBase[4] = {0, 2, 16, 18};
-    constexpr std::uint32_t kLowerFaceRowBase[4] = {32, 34, 48, 50};
 
-#pragma GCC unroll 4
+    // The stripes begin at DEST rows 0, 2, 16 and 18.
+#pragma GCC unroll 0
     for (int stripe = 0; stripe < 4; ++stripe) {
-        const std::uint32_t upper_row = kUpperFaceRowBase[stripe];
-        const std::uint32_t lower_row = kLowerFaceRowBase[stripe];
-
-        // Load all 32 rows (8 vectors at stride 4 rows) for this column stripe.
-        TT_SFPLOAD(p_sfpu::LREG0, InstrModLoadStore::DEFAULT, ADDR_MOD_7, upper_row + 0);
-        TT_SFPLOAD(p_sfpu::LREG1, InstrModLoadStore::DEFAULT, ADDR_MOD_7, upper_row + 4);
-        TT_SFPLOAD(p_sfpu::LREG2, InstrModLoadStore::DEFAULT, ADDR_MOD_7, upper_row + 8);
-        TT_SFPLOAD(p_sfpu::LREG3, InstrModLoadStore::DEFAULT, ADDR_MOD_7, upper_row + 12);
-        TT_SFPLOAD(p_sfpu::LREG4, InstrModLoadStore::DEFAULT, ADDR_MOD_7, lower_row + 0);
-        TT_SFPLOAD(p_sfpu::LREG5, InstrModLoadStore::DEFAULT, ADDR_MOD_7, lower_row + 4);
-        TT_SFPLOAD(p_sfpu::LREG6, InstrModLoadStore::DEFAULT, ADDR_MOD_7, lower_row + 8);
-        TT_SFPLOAD(p_sfpu::LREG7, InstrModLoadStore::DEFAULT, ADDR_MOD_7, lower_row + 12);
-
-        // Take elementwise |x|.
+        // Load all 32 rows (8 vectors at stride 4 rows) of this column stripe and take |x|.
+        TTI_SFPLOAD(p_sfpu::LREG0, InstrModLoadStore::DEFAULT, ADDR_MOD_7, 0);
+        TTI_SFPLOAD(p_sfpu::LREG1, InstrModLoadStore::DEFAULT, ADDR_MOD_7, 4);
+        TTI_SFPLOAD(p_sfpu::LREG2, InstrModLoadStore::DEFAULT, ADDR_MOD_7, 8);
+        TTI_SFPLOAD(p_sfpu::LREG3, InstrModLoadStore::DEFAULT, ADDR_MOD_7, 12);
+        TTI_SFPLOAD(p_sfpu::LREG4, InstrModLoadStore::DEFAULT, ADDR_MOD_7, 32);
+        TTI_SFPLOAD(p_sfpu::LREG5, InstrModLoadStore::DEFAULT, ADDR_MOD_7, 36);
+        TTI_SFPLOAD(p_sfpu::LREG6, InstrModLoadStore::DEFAULT, ADDR_MOD_7, 40);
+        TTI_SFPLOAD(p_sfpu::LREG7, InstrModLoadStore::DEFAULT, ADDR_MOD_7, 44);
         TTI_SFPABS(0, p_sfpu::LREG0, p_sfpu::LREG0, sfpi::SFPABS_MOD1_FLOAT);
         TTI_SFPABS(0, p_sfpu::LREG1, p_sfpu::LREG1, sfpi::SFPABS_MOD1_FLOAT);
         TTI_SFPABS(0, p_sfpu::LREG2, p_sfpu::LREG2, sfpi::SFPABS_MOD1_FLOAT);
@@ -311,107 +344,43 @@ inline void colmax_abs_bcast_dst0() {
         TTI_SFPSWAP(0, p_sfpu::LREG1, p_sfpu::LREG3, sfpi::SFPSWAP_MOD1_VEC_MIN_MAX);
         TTI_SFPSWAP(0, p_sfpu::LREG0, p_sfpu::LREG1, sfpi::SFPSWAP_MOD1_VEC_MIN_MAX);
 
-        // Reduce the remaining 4 sub-rows packed inside LREG0 via 4x4 lane transpose, then broadcast back.
+        // Reduce the remaining 4 sub-rows packed inside LREG0 via 4x4 lane transpose, then replicate the result.
         TTI_SFPTRANSP(0, 0, 0, 0);
         TTI_SFPSWAP(0, p_sfpu::LREG0, p_sfpu::LREG2, sfpi::SFPSWAP_MOD1_VEC_MIN_MAX);
         TTI_SFPSWAP(0, p_sfpu::LREG1, p_sfpu::LREG3, sfpi::SFPSWAP_MOD1_VEC_MIN_MAX);
         TTI_SFPSWAP(0, p_sfpu::LREG0, p_sfpu::LREG1, sfpi::SFPSWAP_MOD1_VEC_MIN_MAX);
+        // scale <= 2^126
+        TTI_SFPLOADI(p_sfpu::LREG1, sfpi::SFPLOADI_MOD0_FLOATB, 0x7E80);
+        TTI_SFPSWAP(0, p_sfpu::LREG1, p_sfpu::LREG0, sfpi::SFPSWAP_MOD1_VEC_MIN_MAX);
+        TTI_SFPNOP;
+        // scale = (max + 0x007FFFFF) & 0x7F800000, on the bits: any mantissa bit carries into the exponent. A denormal
+        // maximum gives 2^-126. A column of zeros gives 0, and slices of zero.
+        TTI_SFPLOADI(p_sfpu::LREG1, sfpi::SFPLOADI_MOD0_UPPER, 0x007F);
+        TTI_SFPLOADI(p_sfpu::LREG1, sfpi::SFPLOADI_MOD0_LOWER, 0xFFFF);
+        TTI_SFPIADD(0, p_sfpu::LREG1, p_sfpu::LREG0, sfpi::SFPIADD_MOD1_ARG_LREG_DST | sfpi::SFPIADD_MOD1_CC_NONE);
+        TTI_SFPLOADI(p_sfpu::LREG1, sfpi::SFPLOADI_MOD0_FLOATB, 0x7F80);
+        TTI_SFPAND(0, p_sfpu::LREG1, p_sfpu::LREG0, 0);
         TTI_SFPMOV(0, p_sfpu::LREG0, p_sfpu::LREG1, 0);
         TTI_SFPMOV(0, p_sfpu::LREG0, p_sfpu::LREG2, 0);
         TTI_SFPMOV(0, p_sfpu::LREG0, p_sfpu::LREG3, 0);
         TTI_SFPTRANSP(0, 0, 0, 0);
+        // inv_scale = 2^-e = 0x7F000000 - scale, on the bits
+        TTI_SFPLOADI(p_sfpu::LREG2, sfpi::SFPLOADI_MOD0_FLOATB, 0x7F00);
+        TTI_SFPMOV(0, p_sfpu::LREG0, p_sfpu::LREG1, 0);
+        TTI_SFPIADD(
+            0, p_sfpu::LREG2, p_sfpu::LREG1, sfpi::SFPIADD_MOD1_ARG_2SCOMP_LREG_DST | sfpi::SFPIADD_MOD1_CC_NONE);
 
-        // Store the per-column max into all 8 row positions of DEST[0].
-        TT_SFPSTORE(p_sfpu::LREG0, InstrModLoadStore::DEFAULT, ADDR_MOD_7, upper_row + 0);
-        TT_SFPSTORE(p_sfpu::LREG0, InstrModLoadStore::DEFAULT, ADDR_MOD_7, upper_row + 4);
-        TT_SFPSTORE(p_sfpu::LREG0, InstrModLoadStore::DEFAULT, ADDR_MOD_7, upper_row + 8);
-        TT_SFPSTORE(p_sfpu::LREG0, InstrModLoadStore::DEFAULT, ADDR_MOD_7, upper_row + 12);
-        TT_SFPSTORE(p_sfpu::LREG0, InstrModLoadStore::DEFAULT, ADDR_MOD_7, lower_row + 0);
-        TT_SFPSTORE(p_sfpu::LREG0, InstrModLoadStore::DEFAULT, ADDR_MOD_7, lower_row + 4);
-        TT_SFPSTORE(p_sfpu::LREG0, InstrModLoadStore::DEFAULT, ADDR_MOD_7, lower_row + 8);
-        TT_SFPSTORE(p_sfpu::LREG0, InstrModLoadStore::DEFAULT, ADDR_MOD_7, lower_row + 12);
-    }
-}
+        slice_b_two_vectors<0, BITS_PER_SLICE>(kSlices);
+        slice_b_two_vectors<8, BITS_PER_SLICE>(kSlices);
+        slice_b_two_vectors<32, BITS_PER_SLICE>(kSlices);
+        slice_b_two_vectors<40, BITS_PER_SLICE>(kSlices);
 
-// Given non-negative per-column max values in DEST[0], computes exact power-of-two scales:
-//   scale     = 2^ceil(log2(col_max)) clamped to [2^-126, 2^126] (or 1.0 when col_max == 0)
-//   inv_scale = 1 / scale
-// Writes `inv_scale` to DEST[1] and `scale` to DEST[2].
-template <int ITERATIONS>
-inline void pow2_col_scale_from_dst0() {
-    constexpr int kMinPow2Bits = 0x00800000;   // FP32 bit pattern for 2^-126
-    constexpr int kMaxPow2Bits = 0x7E800000;   // FP32 bit pattern for 2^126
-    constexpr int kExpMask = 0x7F800000;       // IEEE-754 exponent field
-    constexpr int kMantissaMask = 0x007FFFFF;  // IEEE-754 mantissa field
-    constexpr int kOneExpStep = 0x00800000;    // +1 to IEEE-754 exponent (multiply by 2)
-    constexpr int kInvExpBias = 0x7F000000;    // (2 * 127) << 23: exp(1 / 2^e) = 254 - (127 + e)
-
-    for (int vec_idx = 0; vec_idx < ITERATIONS; ++vec_idx) {
-        sfpi::vFloat col_max = sfpi::dst_reg[0];
-        sfpi::vFloat scale = 1.0f;
-        sfpi::vFloat inv_scale = 1.0f;
-
-        v_if(col_max > 0.0f) {
-            sfpi::vInt raw_bits = sfpi::as<sfpi::vInt>(col_max);
-            v_if(raw_bits < kMinPow2Bits) { raw_bits = kMinPow2Bits; }
-            v_endif;
-            v_if(raw_bits > kMaxPow2Bits) { raw_bits = kMaxPow2Bits; }
-            v_endif;
-
-            // Round up to the next power of two whenever any mantissa bit is set.
-            sfpi::vInt exp_bits = raw_bits & kExpMask;
-            sfpi::vInt mantissa_bits = raw_bits & kMantissaMask;
-            sfpi::vInt scale_bits = exp_bits;
-            v_if(mantissa_bits != 0) { scale_bits = exp_bits + kOneExpStep; }
-            v_endif;
-            v_if(scale_bits > kMaxPow2Bits) { scale_bits = kMaxPow2Bits; }
-            v_endif;
-
-            sfpi::vInt inv_scale_bits = kInvExpBias - scale_bits;
-            scale = sfpi::as<sfpi::vFloat>(scale_bits);
-            inv_scale = sfpi::as<sfpi::vFloat>(inv_scale_bits);
+        TTI_INCRWC(0, 2, 0, 0);
+        if (stripe == 1) {
+            TTI_INCRWC(0, 12, 0, 0);
         }
-        v_endif;
-
-        sfpi::dst_reg[1 * kSfpiVectorsPerFp32Tile] = inv_scale;
-        sfpi::dst_reg[2 * kSfpiVectorsPerFp32Tile] = scale;
-        sfpi::dst_reg++;
     }
-}
-
-// Slices one FP32 weight tile in DEST[0] into `NUM_SLICES` fixed-point `BITS_PER_SLICE`-bit slices:
-//   - Normalizes DEST[0] into [-1, 1] by multiplying with exact power-of-two `inv_scale` (DEST[1]).
-//   - Extracts each slice via the IEEE-754 rounding constant trick `(residual + c) - c`.
-//   - Multiplies every slice back by exact power-of-two `scale` (DEST[2]) so each slice fits
-//     bit-exactly in bfloat16 (no separate scale tensor needed during matmul).
-//
-// Outputs: slices 0 .. NUM_SLICES-2 -> DEST[3 .. 3 + NUM_SLICES - 2]; final slice -> DEST[0].
-// Preserves DEST[1] (`inv_scale`) and DEST[2] (`scale`) for subsequent K-tiles in the same column.
-template <int NUM_SLICES, int BITS_PER_SLICE>
-inline void slice_b_pow2_tile() {
-    static_assert(NUM_SLICES >= 1 && NUM_SLICES <= 6, "NUM_SLICES must be in [1, 6]");
-
-    for (int vec_idx = 0; vec_idx < static_cast<int>(kSfpiVectorsPerFace); ++vec_idx) {
-        sfpi::vFloat inv_scale = sfpi::dst_reg[1 * kSfpiVectorsPerFp32Tile];
-        sfpi::vFloat scale = sfpi::dst_reg[2 * kSfpiVectorsPerFp32Tile];
-        sfpi::vFloat residual = sfpi::dst_reg[0] * inv_scale;
-
-#pragma GCC unroll 6
-        for (int slice_idx = 0; slice_idx < NUM_SLICES; ++slice_idx) {
-            sfpi::vFloat round_const = slice_rounding_const(BITS_PER_SLICE, slice_idx);
-            sfpi::vFloat quantized_slice = residual + round_const;
-            quantized_slice = quantized_slice - round_const;
-            sfpi::vFloat scaled_slice = quantized_slice * scale;
-
-            if (slice_idx + 1 < NUM_SLICES) {
-                sfpi::dst_reg[(3 + slice_idx) * kSfpiVectorsPerFp32Tile] = scaled_slice;
-                residual = residual - quantized_slice;
-            } else {
-                sfpi::dst_reg[0] = scaled_slice;
-            }
-        }
-        sfpi::dst_reg++;
-    }
+    TTI_SETRWC(p_setrwc::CLR_NONE, 0, 0, 0, 0, p_setrwc::SET_D);
 }
 
 }  // namespace ozaki_sfpu
@@ -630,14 +599,7 @@ inline void t2_gelu_tile(uint32_t tile_idx) {
 #define OZ_GELU3_TILE(DST) \
     MATH((_llk_math_eltwise_unary_sfpu_params_(ozaki_sfpu::gelu3_fp32<8>, DST, VectorMode::RC)))
 
-// Per-column max(|x|) across all 32 rows of DEST[0], broadcast back into DEST[0].
-#define OZ_COLMAX_BCAST_DST0() \
-    MATH((_llk_math_eltwise_unary_sfpu_params_(ozaki_sfpu::colmax_abs_bcast_dst0<0>, 0, VectorMode::RC_custom)))
-
-// Compute exact power-of-two inv_scale (DEST[1]) and scale (DEST[2]) from column maxes in DEST[0].
-#define OZ_POW2_SCALE_DST0() \
-    MATH((_llk_math_eltwise_unary_sfpu_params_(ozaki_sfpu::pow2_col_scale_from_dst0<8>, 0, VectorMode::RC)))
-
 // Slice weight tile DEST[0] into NUM_SLICES fixed-point BITS-bit slices with power-of-two scale folded in.
-#define OZ_SLICE_B_POW2(NUM_SLICES, BITS) \
-    MATH((_llk_math_eltwise_unary_sfpu_params_(ozaki_sfpu::slice_b_pow2_tile<NUM_SLICES, BITS>, 0, VectorMode::RC)))
+#define OZ_SLICE_B_POW2(NUM_SLICES, BITS)       \
+    MATH((_llk_math_eltwise_unary_sfpu_params_( \
+        ozaki_sfpu::slice_b_pow2_tile<NUM_SLICES, BITS>, 0, VectorMode::RC_custom)))

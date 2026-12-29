@@ -23,6 +23,11 @@ struct StreamingGridPlan {
     bool needs_k_accumulation = false;
     bool use_direct_l1_acc = false;
     bool use_dual_noc_a = false;
+    // Not 0: a rectangle of this many cores works on neighboring output blocks at the same time. The cores of a grid
+    // row take turns to read and slice A for the whole row, those of a grid column to do so with B, and multicast the
+    // slices. Then m_blocks and n_blocks are multiples of these, and k_splits is 1.
+    uint32_t grid_rows = 0;
+    uint32_t grid_cols = 0;
 };
 
 StreamingGridPlan plan_streaming_grid(
@@ -38,7 +43,7 @@ StreamingGridPlan plan_streaming_grid(
     bool has_gelu,
     bool has_residual,
     bool inline_slice_b,
-    uint32_t max_cores,
+    const CoreRangeSet& worker_core_grid,
     uint64_t l1_budget_bytes);
 
 struct OzakiMatmulStreamingProgramFactory {

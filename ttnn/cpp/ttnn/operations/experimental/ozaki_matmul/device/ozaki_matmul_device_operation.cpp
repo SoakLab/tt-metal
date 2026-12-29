@@ -602,7 +602,7 @@ ttsl::hash::hash_t OzakiMatmulDeviceOperation::compute_program_hash(
         has_gelu,
         has_residual,
         operation_attributes.inline_slice_b,
-        num_cores,
+        operation_attributes.worker_core_grid,
         streaming_l1_budget_bytes);
     constexpr uint32_t kStreamingFactoryTag = 1u;
     return ttsl::hash::hash_objects_with_default_seed(
@@ -617,7 +617,9 @@ ttsl::hash::hash_t OzakiMatmulDeviceOperation::compute_program_hash(
         stream_plan.k_splits,
         stream_plan.needs_k_accumulation,
         stream_plan.use_direct_l1_acc,
-        stream_plan.use_dual_noc_a);
+        stream_plan.use_dual_noc_a,
+        stream_plan.grid_rows,
+        stream_plan.grid_cols);
 }
 
 void OzakiMatmulDeviceOperation::validate_on_program_cache_hit(

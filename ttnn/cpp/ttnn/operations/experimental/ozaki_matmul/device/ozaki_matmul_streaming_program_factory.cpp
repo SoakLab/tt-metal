@@ -8,7 +8,6 @@
 #include <array>
 #include <cmath>
 #include <limits>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -19,6 +18,7 @@
 #include <tt-metalium/workload/specification/program_spec.hpp>
 
 #include "ozaki_common.hpp"
+#include "ttnn/kernel_lib/mcast/host/mcast.hpp"
 #include "ttnn/operations/core/data_movement_kernel/datamovement_kernel_config.hpp"
 
 namespace ttnn::operations::experimental::ozaki_matmul {
@@ -56,6 +56,168 @@ constexpr double kKIterOverheadCycles = 60.0;
 constexpr double kSplitKReduceBaseCyclesPerRow = 220.0;
 constexpr double kSplitKReduceCyclesPerColTile = 32.0;
 constexpr double kScoreTolerance = 1e-6;
+// Cores that share their reads and slices: how many K-blocks of slices each core holds.
+constexpr uint32_t kGridASliceSlots = 4u;
+constexpr uint32_t kGridWeightSliceSlots = 2u;
+// Measured with 110 cores at 1.35 GHz.
+constexpr double kMeasuredSliceACyclesPerTile = 240.0;  // for each slice
+constexpr double kMeasuredSliceBCyclesPerTile = 1800.0;
+constexpr double kMeasuredRowOverheadCycles = 600.0;  // for each row of a block and K-block
+constexpr double kMcastBytesPerCycle = 40.0;
+constexpr double kMcastCyclesPerTurn = 700.0;
+
+void sort_unique(std::vector<uint32_t>& values) {
+    std::sort(values.begin(), values.end());
+    values.erase(std::unique(values.begin(), values.end()), values.end());
+}
+
+// The score of a plan in which every core reads and slices for itself, with the measured costs. plan_streaming_grid
+// ranks these plans among each other with lower ones, which would make them look faster than sharing.
+double measured_streaming_score(
+    const StreamingGridPlan& plan,
+    uint32_t total_batches,
+    uint32_t m_tiles,
+    uint32_t k_tiles,
+    uint32_t n_tiles,
+    uint32_t num_slices_a,
+    uint32_t num_slices_b,
+    uint32_t num_pairs,
+    bool inline_slice_b,
+    uint32_t max_cores) {
+    const uint32_t total_out_blocks = total_batches * plan.m_blocks * plan.n_blocks;
+    const uint32_t blocks_per_core =
+        tt::div_up(total_out_blocks, std::min(std::max(1u, max_cores / plan.k_splits), total_out_blocks));
+    const uint32_t k_tiles_per_split = tt::div_up(k_tiles, plan.k_splits);
+    const double a_tiles = double(plan.m_block_tiles) * k_tiles_per_split;
+    const double b_tiles = double(plan.n_block_tiles) * k_tiles_per_split;
+    const double row_iters = double(plan.m_block_tiles) * tt::div_up(k_tiles_per_split, plan.k_block_tiles);
+    const double compute_cycles =
+        blocks_per_core *
+        (a_tiles * num_pairs * (kMatmulCyclesPerColTile * plan.n_block_tiles + kMatmulFixedCyclesPerPair) +
+         a_tiles * num_slices_a * kMeasuredSliceACyclesPerTile + row_iters * kMeasuredRowOverheadCycles +
+         (inline_slice_b ? b_tiles * kMeasuredSliceBCyclesPerTile : 0.0) +
+         (plan.k_splits - 1.0) * plan.m_block_tiles *
+             (kSplitKReduceBaseCyclesPerRow + kSplitKReduceCyclesPerColTile * plan.n_block_tiles));
+    const double weight_tile_bytes =
+        inline_slice_b ? tile_size(tt::DataFormat::Float32) : num_slices_b * tile_size(tt::DataFormat::Float16_b);
+    const double dram_bytes = double(total_batches) * k_tiles *
+                              (double(plan.m_blocks) * n_tiles * weight_tile_bytes +
+                               double(plan.n_blocks) * m_tiles * tile_size(tt::DataFormat::Float32));
+    const double compute_ns = compute_cycles / kClockGhz;
+    const double dram_ns = dram_bytes / kSustainedDramBwGbPerSec;
+    return std::max(compute_ns, dram_ns) + kMinTermWeight * std::min(compute_ns, dram_ns);
+}
+
+// The best plan in which a rectangle of cores shares its reads and slices, and its score in the units of
+// measured_streaming_score.
+std::pair<StreamingGridPlan, double> plan_multicast_grid(
+    uint32_t total_batches,
+    uint32_t m_tiles,
+    uint32_t k_tiles,
+    uint32_t n_tiles,
+    uint32_t num_slices_a,
+    uint32_t num_slices_b,
+    uint32_t num_pairs,
+    bool has_bias,
+    bool bias_is_single_row,
+    bool has_epilogue,
+    bool has_residual,
+    bool inline_slice_b,
+    const CoreCoord& grid,
+    uint64_t l1_budget_bytes) {
+    const uint64_t fp32_tile_bytes = tile_size(tt::DataFormat::Float32);
+    const uint64_t bf16_tile_bytes = tile_size(tt::DataFormat::Float16_b);
+    const uint64_t bfp8_tile_bytes = tile_size(tt::DataFormat::Bfp8_b);
+    const uint64_t weight_tile_bytes = inline_slice_b ? fp32_tile_bytes : num_slices_b * bf16_tile_bytes;
+    const uint64_t weight_slices_tile_bytes = num_slices_b * bf16_tile_bytes;
+    const uint64_t a_slices_tile_bytes = num_slices_a * bfp8_tile_bytes;
+
+    StreamingGridPlan best{};
+    double best_score = std::numeric_limits<double>::infinity();
+    const uint32_t grid_rows = std::min<uint32_t>(grid.y, m_tiles);
+    const uint32_t grid_cols = std::min<uint32_t>(grid.x, n_tiles);
+    if (grid_rows < 2 || grid_cols < 2) {
+        return {best, best_score};
+    }
+
+    // The fewest turns for blocks that DEST can hold, and one or two more than that.
+    const uint32_t min_n_steps = tt::div_up(n_tiles, grid_cols * kMaxDestColTiles);
+    for (uint32_t n_steps = min_n_steps; n_steps <= min_n_steps + 2 && n_steps * grid_cols <= n_tiles; ++n_steps) {
+        const uint32_t n_block_tiles = tt::div_up(n_tiles, n_steps * grid_cols);
+        for (uint32_t m_steps = 1; m_steps * grid_rows <= m_tiles; ++m_steps) {
+            const uint32_t m_block_tiles = tt::div_up(m_tiles, m_steps * grid_rows);
+            const uint64_t block_tiles = uint64_t(m_block_tiles) * n_block_tiles;
+
+            for (uint32_t k_block_tiles = std::min(k_tiles, kCandidateKBlockTiles.front()); k_block_tiles > 0;
+                 --k_block_tiles) {
+                const bool needs_k_accumulation = k_tiles > k_block_tiles;
+                if (!needs_k_accumulation && has_epilogue && n_block_tiles > kMaxEpilogueDestColTiles) {
+                    continue;
+                }
+                const bool use_direct_l1_acc = needs_k_accumulation && !has_epilogue;
+
+                // The buffers of create_program_artifacts.
+                const uint64_t k_n_tiles = uint64_t(k_block_tiles) * n_block_tiles;
+                uint64_t l1_bytes = 2 * k_block_tiles * fp32_tile_bytes +
+                                    (kGridWeightSliceSlots + 1) * k_n_tiles * weight_slices_tile_bytes +
+                                    (kGridASliceSlots + 1) * k_block_tiles * a_slices_tile_bytes +
+                                    kQuantizeTmpPages * bfp8_tile_bytes;
+                l1_bytes += inline_slice_b ? k_n_tiles * fp32_tile_bytes : 0;
+                l1_bytes += (use_direct_l1_acc ? block_tiles : 2ULL * n_block_tiles) * fp32_tile_bytes;
+                l1_bytes += needs_k_accumulation && has_epilogue ? block_tiles * fp32_tile_bytes : 0;
+                l1_bytes += (has_bias ? 1ULL + bias_is_single_row : 0ULL) * n_block_tiles * fp32_tile_bytes;
+                l1_bytes += (has_residual ? 2ULL : 0ULL) * n_block_tiles * fp32_tile_bytes;
+                if (l1_bytes > l1_budget_bytes) {
+                    continue;
+                }
+
+                const double turns = double(total_batches) * m_steps * n_steps;
+                const double a_tiles = double(m_block_tiles) * k_tiles;
+                const double b_tiles = double(n_block_tiles) * k_tiles;
+                const uint32_t k_iters = tt::div_up(k_tiles, k_block_tiles);
+                const uint32_t row_iters = m_block_tiles * k_iters;
+                // Every core slices once in `grid_cols` turns of A and once in `grid_rows` turns of B.
+                const double slice_a_tiles = tt::div_up(row_iters, grid_cols) * k_block_tiles;
+                const double slice_b_tiles = tt::div_up(k_iters, grid_rows) * k_block_tiles * n_block_tiles;
+                const double compute_cycles =
+                    turns *
+                    (a_tiles * num_pairs * (kMatmulCyclesPerColTile * n_block_tiles + kMatmulFixedCyclesPerPair) +
+                     row_iters * kMeasuredRowOverheadCycles +
+                     slice_a_tiles * num_slices_a * kMeasuredSliceACyclesPerTile +
+                     (inline_slice_b ? slice_b_tiles * kMeasuredSliceBCyclesPerTile : 0.0));
+                const double send_cycles =
+                    turns *
+                    std::max(
+                        a_tiles * a_slices_tile_bytes / kMcastBytesPerCycle + row_iters * kMcastCyclesPerTurn,
+                        b_tiles * weight_slices_tile_bytes / kMcastBytesPerCycle + k_iters * kMcastCyclesPerTurn);
+                const double dram_bytes =
+                    double(total_batches) * k_tiles *
+                    (double(n_steps) * m_tiles * fp32_tile_bytes + double(m_steps) * n_tiles * weight_tile_bytes);
+                const double compute_ns = compute_cycles / kClockGhz;
+                const double data_ns = std::max(send_cycles / kClockGhz, dram_bytes / kSustainedDramBwGbPerSec);
+                const double score = std::max(compute_ns, data_ns) + kMinTermWeight * std::min(compute_ns, data_ns);
+                if (score < best_score - kScoreTolerance) {
+                    best_score = score;
+                    best = StreamingGridPlan{
+                        .feasible = true,
+                        .m_blocks = m_steps * grid_rows,
+                        .n_blocks = n_steps * grid_cols,
+                        .m_block_tiles = m_block_tiles,
+                        .n_block_tiles = n_block_tiles,
+                        .k_block_tiles = k_block_tiles,
+                        .k_splits = 1,
+                        .needs_k_accumulation = needs_k_accumulation,
+                        .use_direct_l1_acc = use_direct_l1_acc,
+                        .use_dual_noc_a = false,
+                        .grid_rows = grid_rows,
+                        .grid_cols = grid_cols,
+                    };
+                }
+            }
+        }
+    }
+    return {best, best_score};
+}
 
 }  // namespace
 
@@ -72,8 +234,9 @@ StreamingGridPlan plan_streaming_grid(
     bool has_gelu,
     bool has_residual,
     bool inline_slice_b,
-    uint32_t max_cores,
+    const CoreRangeSet& worker_core_grid,
     uint64_t l1_budget_bytes) {
+    const uint32_t max_cores = static_cast<uint32_t>(worker_core_grid.num_cores());
     const uint32_t fp32_tile_bytes = tile_size(tt::DataFormat::Float32);
     const uint32_t bf16_tile_bytes = tile_size(tt::DataFormat::Float16_b);
     const uint32_t bfp8_tile_bytes = tile_size(tt::DataFormat::Bfp8_b);
@@ -86,18 +249,23 @@ StreamingGridPlan plan_streaming_grid(
     double best_score = std::numeric_limits<double>::infinity();
 
     // Candidate n_blocks with n_block_tiles = ceil(n_tiles / n_blocks) in [1, kMaxDestColTiles].
-    std::set<uint32_t> n_block_candidates;
+    std::vector<uint32_t> n_block_candidates;
+    n_block_candidates.reserve(kMaxDestColTiles + std::min(n_tiles, max_cores));
     const uint32_t max_target_n_tiles = std::min(n_tiles, kMaxDestColTiles);
     for (uint32_t target_n_tiles = 1; target_n_tiles <= max_target_n_tiles; ++target_n_tiles) {
-        n_block_candidates.insert(tt::div_up(n_tiles, target_n_tiles));
+        n_block_candidates.push_back(tt::div_up(n_tiles, target_n_tiles));
     }
 
     const uint32_t n_scan_limit = std::min(n_tiles, max_cores);
     for (uint32_t candidate_n_blocks = 1; candidate_n_blocks <= n_scan_limit; ++candidate_n_blocks) {
         if (tt::div_up(n_tiles, candidate_n_blocks) <= kMaxDestColTiles) {
-            n_block_candidates.insert(candidate_n_blocks);
+            n_block_candidates.push_back(candidate_n_blocks);
         }
     }
+    sort_unique(n_block_candidates);
+
+    std::vector<uint32_t> m_block_candidates;
+    m_block_candidates.reserve(3 + kWaveMultipliers.size() + 2 * kTargetMBlockTiles.size());
 
     for (uint32_t n_blocks : n_block_candidates) {
         const uint32_t n_block_tiles = tt::div_up(n_tiles, n_blocks);
@@ -106,28 +274,29 @@ StreamingGridPlan plan_streaming_grid(
         }
 
         // Collect candidate m_blocks balancing 1-wave/multi-wave core fill against L1-resident m_block_tiles.
-        std::set<uint32_t> m_block_candidates;
+        m_block_candidates.clear();
         const uint32_t batch_n_blocks = total_batches * n_blocks;
         const uint32_t max_m_blocks_per_wave = std::max(1u, max_cores / batch_n_blocks);
-        m_block_candidates.insert(1u);
-        m_block_candidates.insert(std::min(m_tiles, max_m_blocks_per_wave));
+        m_block_candidates.push_back(1u);
+        m_block_candidates.push_back(std::min(m_tiles, max_m_blocks_per_wave));
 
         for (uint32_t waves : kWaveMultipliers) {
             const uint32_t wave_m_blocks = std::max(1u, (waves * max_cores) / batch_n_blocks);
-            m_block_candidates.insert(std::min(m_tiles, wave_m_blocks));
+            m_block_candidates.push_back(std::min(m_tiles, wave_m_blocks));
         }
 
         for (uint32_t target_m_tiles : kTargetMBlockTiles) {
             const uint32_t m_blocks_for_target = std::min(m_tiles, tt::div_up(m_tiles, target_m_tiles));
-            m_block_candidates.insert(m_blocks_for_target);
+            m_block_candidates.push_back(m_blocks_for_target);
 
             if (batch_n_blocks * m_blocks_for_target > max_cores && max_m_blocks_per_wave > 1) {
                 const uint32_t wave_aligned =
                     std::min(m_tiles, tt::round_up(m_blocks_for_target, max_m_blocks_per_wave));
-                m_block_candidates.insert(wave_aligned);
+                m_block_candidates.push_back(wave_aligned);
             }
         }
-        m_block_candidates.insert(m_tiles);
+        m_block_candidates.push_back(m_tiles);
+        sort_unique(m_block_candidates);
 
         for (uint32_t m_blocks : m_block_candidates) {
             const uint32_t m_block_tiles = tt::div_up(m_tiles, m_blocks);
@@ -295,6 +464,39 @@ StreamingGridPlan plan_streaming_grid(
         }
     }
 
+    // Sharing the reads takes a rectangle of cores.
+    const CoreRange bounding_box = worker_core_grid.bounding_box();
+    if (bounding_box.size() == max_cores) {
+        const auto [grid_plan, grid_score] = plan_multicast_grid(
+            total_batches,
+            m_tiles,
+            k_tiles,
+            n_tiles,
+            num_slices_a,
+            num_slices_b,
+            num_pairs,
+            has_bias,
+            bias_is_single_row,
+            has_epilogue,
+            has_residual,
+            inline_slice_b,
+            bounding_box.grid_size(),
+            l1_budget_bytes);
+        if (grid_plan.feasible && (!best.feasible || grid_score < measured_streaming_score(
+                                                                      best,
+                                                                      total_batches,
+                                                                      m_tiles,
+                                                                      k_tiles,
+                                                                      n_tiles,
+                                                                      num_slices_a,
+                                                                      num_slices_b,
+                                                                      num_pairs,
+                                                                      inline_slice_b,
+                                                                      max_cores))) {
+            best = grid_plan;
+        }
+    }
+
     return best;
 }
 
@@ -362,7 +564,7 @@ ttnn::device_operation::ProgramArtifacts OzakiMatmulStreamingProgramFactory::cre
         has_gelu,
         has_residual,
         inline_slice_b,
-        max_cores,
+        operation_attributes.worker_core_grid,
         l1_budget_bytes);
     TT_FATAL(plan.feasible, "OzakiMatmulStreamingProgramFactory could not find a feasible L1 tiling plan");
 
@@ -377,11 +579,19 @@ ttnn::device_operation::ProgramArtifacts OzakiMatmulStreamingProgramFactory::cre
     const bool use_direct_l1_acc = plan.use_direct_l1_acc;
     const bool use_dual_noc_a = plan.use_dual_noc_a;
 
+    const bool use_grid_mcast = plan.grid_rows > 0;
+
     const uint32_t total_blocks = batch_info.total_batches * m_blocks * n_blocks;
-    const uint32_t num_groups = std::min(max_cores / k_splits, total_blocks);
+    const uint32_t num_groups =
+        use_grid_mcast ? plan.grid_rows * plan.grid_cols : std::min(max_cores / k_splits, total_blocks);
     const uint32_t num_active_cores = num_groups * k_splits;
 
     std::vector<CoreCoord> active_cores(all_cores.begin(), all_cores.begin() + num_active_cores);
+    if (use_grid_mcast) {
+        const CoreCoord start = operation_attributes.worker_core_grid.bounding_box().start_coord;
+        const CoreRange rectangle(start, {start.x + plan.grid_cols - 1, start.y + plan.grid_rows - 1});
+        active_cores = corerange_to_cores(CoreRangeSet(rectangle), std::nullopt, true);
+    }
     std::vector<CoreRange> active_ranges;
     active_ranges.reserve(active_cores.size());
     for (const auto& core : active_cores) {
@@ -409,6 +619,8 @@ ttnn::device_operation::ProgramArtifacts OzakiMatmulStreamingProgramFactory::cre
     const DFBSpecName bias_raw_dfb{"bias_raw"};
     const DFBSpecName bias_broadcast_dfb{"bias_broadcast"};
     const DFBSpecName residual_dfb{"residual"};
+    const DFBSpecName weight_cut_dfb{"weight_cut"};
+    const DFBSpecName a_cut_dfb{"a_cut"};
     auto push_dfb = [&](const DFBSpecName& name, uint32_t num_entries, uint32_t entry_size, tt::DataFormat format) {
         spec.dataflow_buffers.push_back(DataflowBufferSpec{
             .unique_id = name,
@@ -418,20 +630,35 @@ ttnn::device_operation::ProgramArtifacts OzakiMatmulStreamingProgramFactory::cre
         });
     };
 
+    const uint32_t weight_slices_slots = use_grid_mcast ? kGridWeightSliceSlots : (inline_slice_b ? 1 : 2);
     // Declared first so it gets DFB id 0: on Blackhole the split-K shapes run 2-4% slower with it on a higher id.
     push_dfb(
         weight_slices_dfb,
-        (inline_slice_b ? 1 : 2) * num_slices_b * k_block_tiles * n_block_tiles,
+        weight_slices_slots * num_slices_b * k_block_tiles * n_block_tiles,
         bf16_tile_bytes,
         tt::DataFormat::Float16_b);
+    if (use_grid_mcast) {
+        // The slices of this core's own turn, until it multicasts them.
+        push_dfb(
+            weight_cut_dfb, num_slices_b * k_block_tiles * n_block_tiles, bf16_tile_bytes, tt::DataFormat::Float16_b);
+        push_dfb(a_cut_dfb, num_slices_a * k_block_tiles, bfp8_tile_bytes, tt::DataFormat::Bfp8_b);
+    }
     push_dfb(input_a_dfb, 2 * k_block_tiles, fp32_tile_bytes, tt::DataFormat::Float32);
     if (use_dual_noc_a) {
         push_dfb(input_a_alt_dfb, 2 * k_block_tiles, fp32_tile_bytes, tt::DataFormat::Float32);  // odd rows (NOC0)
     }
     if (inline_slice_b) {
-        push_dfb(weight_raw_dfb, 2 * k_block_tiles * n_block_tiles, fp32_tile_bytes, tt::DataFormat::Float32);
+        push_dfb(
+            weight_raw_dfb,
+            (use_grid_mcast ? 1 : 2) * k_block_tiles * n_block_tiles,
+            fp32_tile_bytes,
+            tt::DataFormat::Float32);
     }
-    push_dfb(a_slices_dfb, num_slices_a * k_block_tiles, bfp8_tile_bytes, tt::DataFormat::Bfp8_b);
+    push_dfb(
+        a_slices_dfb,
+        (use_grid_mcast ? kGridASliceSlots : 1) * num_slices_a * k_block_tiles,
+        bfp8_tile_bytes,
+        tt::DataFormat::Bfp8_b);
     push_dfb(quantized_slice_tmp_dfb, kQuantizeTmpPages, bfp8_tile_bytes, tt::DataFormat::Bfp8_b);
 
     const bool has_accum_dfb = !use_direct_l1_acc && needs_k_accumulation;
@@ -520,6 +747,7 @@ ttnn::device_operation::ProgramArtifacts OzakiMatmulStreamingProgramFactory::cre
         {"TRANSPOSE_B", bool_to_define_flag(transpose_b)},
         {"SPLIT_K", bool_to_define_flag(use_split_k)},
         {"DUAL_NOC_A", bool_to_define_flag(use_dual_noc_a)},
+        {"GRID_MCAST", bool_to_define_flag(use_grid_mcast)},
     };
 
     const auto& out_batch_dims = batch_info.out_dims;
@@ -532,7 +760,8 @@ ttnn::device_operation::ProgramArtifacts OzakiMatmulStreamingProgramFactory::cre
     // (and odd rows of A into input_a_alt when DUAL_NOC_A == 1).
     KernelSpec reader{
         .unique_id = reader_name,
-        .source = std::string(kKernelDir) + "dataflow/ozaki_mm_stream_reader.cpp",
+        .source = std::string(kKernelDir) +
+                  (use_grid_mcast ? "dataflow/ozaki_mm_grid_reader.cpp" : "dataflow/ozaki_mm_stream_reader.cpp"),
         .compiler_options = {.defines = defines},
         .tensor_bindings = {TensorBinding{.tensor_parameter_name = weight_param, .accessor_name = "weight"}},
         .compile_time_args =
@@ -564,7 +793,14 @@ ttnn::device_operation::ProgramArtifacts OzakiMatmulStreamingProgramFactory::cre
     };
     if (inline_slice_b) {
         reader.dfb_bindings.push_back(ProducerOf(weight_raw_dfb, "weight_raw"));
-    } else {
+    }
+    if (use_grid_mcast) {
+        reader.dfb_bindings.push_back(ConsumerOf(weight_cut_dfb, "weight_cut"));
+        if (!inline_slice_b) {
+            reader.dfb_bindings.push_back(ProducerOf(weight_cut_dfb, "weight_cut"));
+        }
+    }
+    if (!inline_slice_b || use_grid_mcast) {
         reader.dfb_bindings.push_back(ProducerOf(weight_slices_dfb, "weight_slices"));
     }
     if (use_dual_noc_a) {
@@ -631,6 +867,12 @@ ttnn::device_operation::ProgramArtifacts OzakiMatmulStreamingProgramFactory::cre
         writer.runtime_arg_schema.runtime_array_args = {ArrayArgDecl{.name = "peer_xy", .size = peer_xy_size}};
     }
 
+    if (use_grid_mcast) {
+        writer.dfb_bindings.push_back(ConsumerOf(a_cut_dfb, "a_cut"));
+        writer.dfb_bindings.push_back(ProducerOf(a_slices_dfb, "a_slices"));
+        writer.compile_time_args.emplace("num_slices_a", num_slices_a);
+    }
+
     // Ordered (A slice, B slice) pairs, zero-padded to kMaxPairs.
     std::vector<uint32_t> pair_a_slice_idx(kMaxPairs, 0u);
     std::vector<uint32_t> pair_b_slice_idx(kMaxPairs, 0u);
@@ -648,7 +890,6 @@ ttnn::device_operation::ProgramArtifacts OzakiMatmulStreamingProgramFactory::cre
             {
                 ConsumerOf(input_a_dfb, "input_a"),
                 ConsumerOf(weight_slices_dfb, "weight_slices"),
-                ProducerOf(a_slices_dfb, "a_slices"),
                 ConsumerOf(a_slices_dfb, "a_slices"),
                 ProducerOf(quantized_slice_tmp_dfb, "quantized_slice_tmp"),
                 ConsumerOf(quantized_slice_tmp_dfb, "quantized_slice_tmp"),
@@ -688,8 +929,17 @@ ttnn::device_operation::ProgramArtifacts OzakiMatmulStreamingProgramFactory::cre
     if (inline_slice_b) {
         // The compute slices each raw B block into weight_slices itself.
         compute.dfb_bindings.push_back(ConsumerOf(weight_raw_dfb, "weight_raw"));
-        compute.dfb_bindings.push_back(ProducerOf(weight_slices_dfb, "weight_slices"));
+        if (use_grid_mcast) {
+            compute.dfb_bindings.push_back(ProducerOf(weight_cut_dfb, "weight_cut"));
+        } else {
+            compute.dfb_bindings.push_back(ProducerOf(weight_slices_dfb, "weight_slices"));
+        }
         compute_hw.unpack_modes.emplace(weight_raw_dfb, UnpackMode::UnpackToDest);
+    }
+    if (use_grid_mcast) {
+        compute.dfb_bindings.push_back(ProducerOf(a_cut_dfb, "a_cut"));
+    } else {
+        compute.dfb_bindings.push_back(ProducerOf(a_slices_dfb, "a_slices"));
     }
     if (use_dual_noc_a) {
         compute.dfb_bindings.push_back(ConsumerOf(input_a_alt_dfb, "input_a_alt"));
@@ -721,6 +971,19 @@ ttnn::device_operation::ProgramArtifacts OzakiMatmulStreamingProgramFactory::cre
         compute_hw.unpack_modes.emplace(residual_dfb, UnpackMode::UnpackToDest);
     }
 
+    if (use_grid_mcast) {
+        for (auto* kernel : {&reader, &writer, &compute}) {
+            kernel->compile_time_args.emplace("grid_rows", plan.grid_rows);
+            kernel->compile_time_args.emplace("grid_cols", plan.grid_cols);
+        }
+    }
+    const auto noc_of = [](const KernelSpec& kernel) {
+        const auto& placement = std::get<DataMovementHardwareConfig>(kernel.hw_config).config_1xx;
+        return placement.has_value() ? placement->noc : NOC::NOC_0;
+    };
+    const NOC reader_noc = noc_of(reader);
+    const NOC writer_noc = noc_of(writer);
+
     spec.kernels = {std::move(reader), std::move(writer), std::move(compute)};
     spec.work_units = {WorkUnitSpec{
         .name = "ozaki_mm_streaming",
@@ -740,6 +1003,10 @@ ttnn::device_operation::ProgramArtifacts OzakiMatmulStreamingProgramFactory::cre
         uint32_t blocks_for_group = base_blocks_per_group;
         if (group_idx < extra_blocks) {
             blocks_for_group += 1u;
+        }
+        if (use_grid_mcast) {
+            // The first block of the core; grid_block_idx finds the others.
+            block_cursor = (group_idx / plan.grid_cols) * n_blocks + group_idx % plan.grid_cols;
         }
         const uint32_t group_core_base = group_idx * k_splits;
         const auto leader_physical_core = device->worker_core_from_logical_core(active_cores[group_core_base]);
@@ -784,6 +1051,30 @@ ttnn::device_operation::ProgramArtifacts OzakiMatmulStreamingProgramFactory::cre
     }
     if (has_residual) {
         run_args.tensor_args.emplace(residual_param, tensor_args.residual_tensor->mesh_tensor());
+    }
+
+    if (use_grid_mcast) {
+        using ttnn::kernel_lib::host::Mcast;
+        using ttnn::kernel_lib::host::McastCoreOrder;
+        using ttnn::kernel_lib::host::McastRotatingSenderConfig;
+        const std::array writer_kernel{writer_name};
+        Mcast(
+            *device,
+            {.noc = writer_noc},
+            active_core_set,
+            plan.grid_cols,
+            McastRotatingSenderConfig{},
+            McastCoreOrder::RowMajor)
+            .attach(spec, run_args, "input_mcast", writer_kernel);
+        const std::array reader_kernel{reader_name};
+        Mcast(
+            *device,
+            {.noc = reader_noc},
+            active_core_set,
+            plan.grid_rows,
+            McastRotatingSenderConfig{},
+            McastCoreOrder::ColumnMajor)
+            .attach(spec, run_args, "weight_mcast", reader_kernel);
     }
 
     return ttnn::device_operation::ProgramArtifacts{.spec = std::move(spec), .run_params = std::move(run_args)};

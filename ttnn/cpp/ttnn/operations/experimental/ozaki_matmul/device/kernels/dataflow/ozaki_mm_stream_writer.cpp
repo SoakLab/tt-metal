@@ -27,6 +27,10 @@
 #include "api/tensor/noc_traits.h"
 #include "experimental/kernel_args.h"
 #include "ozaki_k_padding.hpp"
+#if GRID_MCAST
+#include "ttnn/cpp/ttnn/kernel_lib/mcast/kernel/mcast_args_metal2.hpp"
+#include "../ozaki_grid_blocks.hpp"
+#endif
 
 namespace {
 
@@ -150,9 +154,28 @@ void kernel_main() {
     DataflowBuffer residual_cb(dfb::residual);
 #endif
 
+#if GRID_MCAST
+    // The slices of A reach `a_slices` one row segment per turn. In its own turn a core multicasts the slices that its
+    // compute kernel cut into `a_cut` along its grid row.
+    constexpr uint32_t grid_cols = get_arg(args::grid_cols);
+    constexpr uint32_t num_slices_a = get_arg(args::num_slices_a);
+    constexpr uint32_t kASlicesSlotTiles = num_slices_a * k_block_max_tiles;
+    const uint32_t grid_col = block_start % n_blocks;
+    DataflowBuffer a_cut_cb(dfb::a_cut);
+    DataflowBuffer a_slices_cb(dfb::a_slices);
+    const uint32_t slice_tile_bytes = a_slices_cb.get_entry_size();
+    constexpr auto input_mcast = MCAST_ARGS(input_mcast);
+    auto input_sender = input_mcast.sender(noc);
+    auto input_receiver = input_mcast.receiver(noc);
+#endif
+
     const uint32_t blocks_per_batch = m_blocks * n_blocks;
     for (uint32_t local_block_idx = 0; local_block_idx < num_blocks; ++local_block_idx) {
+#if GRID_MCAST
+        const uint32_t block_idx = grid_block_idx(block_start, local_block_idx);
+#else
         const uint32_t block_idx = block_start + local_block_idx;
+#endif
         const uint32_t batch_idx = block_idx / blocks_per_batch;
         const uint32_t block_in_batch = block_idx - batch_idx * blocks_per_batch;
         const uint32_t m_block_idx = block_in_batch / n_blocks;
@@ -198,7 +221,66 @@ void kernel_main() {
         }
 #endif
 
+#if GRID_MCAST
+        const uint32_t num_turns = kGridKIters * block_m_tiles;
+        const auto start_reading_a = [&](uint32_t turn) {
+            const uint32_t k_iter = turn / block_m_tiles;
+            const uint32_t row_m = m_tile_start + turn - k_iter * block_m_tiles;
+            const uint32_t k_block_tiles = grid_k_block_tiles(k_iter);
+            input_a_cb.reserve_back(k_block_max_tiles);
+            for (uint32_t k_offset = 0; k_offset < k_block_tiles; ++k_offset) {
+                noc.async_read(
+                    input_accessor,
+                    input_a_cb,
+                    input_tile_bytes,
+                    {.page_id = input_a_page_id(
+                         input_batch_base, row_m, k_iter * k_block_max_tiles + k_offset, m_tiles_total, k_tiles_total)},
+                    {.offset_bytes = k_offset * input_tile_bytes});
+            }
+        };
+        const auto finish_reading_a = [&](uint32_t turn) {
+            noc.async_read_barrier();
+            if constexpr (k_tail != 0u) {
+                const uint32_t k_iter = turn / block_m_tiles;
+                if (k_iter + 1u == kGridKIters) {
+                    zero_fp32_tile_k_padding<TRANSPOSE_A == 0>(
+                        input_a_cb.get_write_ptr() + (grid_k_block_tiles(k_iter) - 1u) * input_tile_bytes, k_tail);
+                }
+            }
+            input_a_cb.push_back(k_block_max_tiles);
+        };
+        const auto deliver_a = [&](uint32_t turn) {
+            const uint32_t turn_col = turn % grid_cols;
+            if (turn_col == 0 && turn + grid_col < num_turns) {
+                finish_reading_a(turn + grid_col);
+            }
+            a_slices_cb.reserve_back(kASlicesSlotTiles);
+            if (turn_col == grid_col) {
+                a_cut_cb.wait_front(kASlicesSlotTiles);
+                input_sender.send(
+                    a_cut_cb.get_read_ptr(),
+                    a_slices_cb.get_write_ptr(),
+                    num_slices_a * grid_k_block_tiles(turn / block_m_tiles) * slice_tile_bytes);
+                a_cut_cb.pop_front(kASlicesSlotTiles);
+                if (turn + grid_cols < num_turns) {
+                    start_reading_a(turn + grid_cols);
+                }
+            } else {
+                input_receiver.receive(turn);
+            }
+            a_slices_cb.push_back(kASlicesSlotTiles);
+        };
+        if (grid_col < num_turns) {
+            start_reading_a(grid_col);
+        }
+#endif
+
 #if NEED_ACC
+#if GRID_MCAST
+        for (uint32_t turn = 0; turn < num_turns; ++turn) {
+            deliver_a(turn);
+        }
+#else
         // Rotate row traversal per (block, split) on TRANSPOSE_A so cores spread reads across DRAM banks
         // even when m_tiles_total is a multiple of the DRAM channel count (e.g. m_tiles_total = 16).
 #if TRANSPOSE_A
@@ -244,6 +326,7 @@ void kernel_main() {
                 input_a_cb.push_back(k_block_max_tiles);
             }
         }
+#endif
 
 #if SPLIT_K
         if (!is_leader) {
@@ -345,6 +428,9 @@ void kernel_main() {
         // Single K-block (`k_tiles_total <= k_block_max_tiles`, SPLIT_K == 0):
         // Pipeline A (+ optional residual) prefetch for `row_offset` with O writeback of `row_offset - 1`.
         for (uint32_t row_offset = 0; row_offset < block_m_tiles; ++row_offset) {
+#if GRID_MCAST
+            deliver_a(row_offset);
+#else
             const uint32_t row_m = m_tile_start + row_offset;
             input_a_cb.reserve_back(k_block_max_tiles);
             for (uint32_t k_offset = 0; k_offset < k_tiles_total; ++k_offset) {
@@ -362,6 +448,7 @@ void kernel_main() {
                     base_write_addr + (k_tiles_total - 1u) * input_tile_bytes, k_tail);
             }
             input_a_cb.push_back(k_block_max_tiles);
+#endif
 
 #if HAS_RESID
             const uint32_t resid_row_base =

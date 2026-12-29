@@ -25,6 +25,9 @@
 //   NEED_ACC == 0      - Entire K fits in one K-block: computes matmul + inline epilogue
 //                        directly in DEST and packs straight to `cb_output`.
 //   HAS_BIAS / BIAS_IS_1ROW / HAS_GELU / HAS_RESID - Optional fused epilogue stages.
+//   GRID_MCAST == 1    - Cores share the slicing (see ozaki_grid_blocks.hpp): this core slices only the A row segments
+//                        and B K-blocks of its own turns, into `a_cut` and `weight_cut`. The data movement kernels
+//                        bring the slices of every turn into `a_slices` and `weight_slices`.
 
 #include <cstdint>
 #include "api/compute/common.h"
@@ -42,6 +45,9 @@
 #include "api/dataflow/dataflow_buffer.h"
 #include "experimental/kernel_args.h"
 #include "../ozaki_sfpu_helpers.hpp"
+#if GRID_MCAST
+#include "../ozaki_grid_blocks.hpp"
+#endif
 
 namespace {
 
@@ -272,13 +278,6 @@ static inline void slice_weight_block_inline(
 #else
             copy_tile(cb_weight_raw, raw_weight_tile_idx, 0);
 #endif
-            OZ_COLMAX_BCAST_DST0();
-            OZ_POW2_SCALE_DST0();
-#if TRANSPOSE_B
-            transpose_tile(cb_weight_raw, raw_weight_tile_idx, 0);
-#else
-            copy_tile(cb_weight_raw, raw_weight_tile_idx, 0);
-#endif
             OZ_SLICE_B_POW2(NUM_SLICES_B, BITS_B);
             tile_regs_commit();
 
@@ -387,6 +386,18 @@ void kernel_main() {
 #if INLINE_SLICE_B
     DataflowBuffer weight_raw_cb(dfb::weight_raw);
 #endif
+#if GRID_MCAST
+    constexpr uint32_t grid_cols = get_arg(args::grid_cols);
+    const uint32_t grid_row = block_start / n_blocks;
+    const uint32_t grid_col = block_start - grid_row * n_blocks;
+    constexpr uint32_t cb_a_cut = dfb::a_cut;
+    DataflowBuffer a_cut_cb(dfb::a_cut);
+#if INLINE_SLICE_B
+    constexpr uint32_t grid_rows = get_arg(args::grid_rows);
+    constexpr uint32_t cb_weight_cut = dfb::weight_cut;
+    DataflowBuffer weight_cut_cb(dfb::weight_cut);
+#endif
+#endif
 #if DUAL_NOC_A
     DataflowBuffer input_a_alt_cb(dfb::input_a_alt);
 #endif
@@ -443,7 +454,12 @@ void kernel_main() {
     MATH((t6_semaphore_init(semaphore::PACK_DONE, 0, 15)));
 
     const uint32_t blocks_per_batch = m_blocks * n_blocks;
-    for (uint32_t block_idx = block_start; block_idx < block_start + num_blocks; ++block_idx) {
+    for (uint32_t local_block_idx = 0; local_block_idx < num_blocks; ++local_block_idx) {
+#if GRID_MCAST
+        const uint32_t block_idx = grid_block_idx(block_start, local_block_idx);
+#else
+        const uint32_t block_idx = block_start + local_block_idx;
+#endif
         const uint32_t batch_idx = block_idx / blocks_per_batch;
         const uint32_t block_in_batch = block_idx - batch_idx * blocks_per_batch;
         const uint32_t m_block_idx = block_in_batch / n_blocks;
@@ -455,6 +471,37 @@ void kernel_main() {
         uint32_t block_n_tiles = 0;
         split_range(m_tiles_total, m_blocks, m_block_idx, m_tile_start, block_m_tiles);
         split_range(n_tiles_total, n_blocks, n_block_idx, n_tile_start, block_n_tiles);
+
+#if GRID_MCAST
+        const uint32_t num_a_turns = kGridKIters * block_m_tiles;
+        // At the first of every `grid_cols` turns, slices the A row segment of this core's own turn among them.
+        const auto cut_own_a = [&](uint32_t turn) {
+            const uint32_t own_turn = turn + grid_col;
+            if (turn % grid_cols != 0 || own_turn >= num_a_turns) {
+                return;
+            }
+            input_a_cb.wait_front(k_block_max_tiles);
+            a_cut_cb.reserve_back(kASlicesSlotTiles);
+            slice_input_row_to_bfp8<num_slices_a>(
+                cb_input_a, cb_a_cut, quantized_slice_tmp_cb, grid_k_block_tiles(own_turn / block_m_tiles));
+            a_cut_cb.push_back(kASlicesSlotTiles);
+            input_a_cb.pop_front(k_block_max_tiles);
+        };
+#if INLINE_SLICE_B
+        // The same for the K-blocks of B and `grid_rows` turns.
+        const auto cut_own_b = [&](uint32_t k_iter) {
+            if (k_iter % grid_rows == 0 && k_iter + grid_row < kGridKIters) {
+                slice_weight_block_inline<num_slices_b, cb_weight_raw, cb_weight_cut>(
+                    weight_raw_cb,
+                    weight_cut_cb,
+                    kRawWeightSlotTiles,
+                    kWeightSlotTiles,
+                    grid_k_block_tiles(k_iter + grid_row),
+                    block_n_tiles);
+            }
+        };
+#endif
+#endif
 
 #if HAS_BIAS
         if (is_leader) {
@@ -489,7 +536,7 @@ void kernel_main() {
 
 #if NEED_ACC
         // Match writer's per-(block, split) row rotation on TRANSPOSE_A (results pack to canonical row_offset).
-#if TRANSPOSE_A
+#if TRANSPOSE_A && !GRID_MCAST
 #if SPLIT_K
         const uint32_t row_rotation_offset = (block_idx * k_splits + split_idx) % block_m_tiles;
 #else
@@ -509,7 +556,12 @@ void kernel_main() {
             const uint32_t k_block_tiles = min_u32(k_split_end - k_tile_start, k_block_max_tiles);
             const bool is_first_k_block = (k_tile_start == k_split_start);
 
-#if INLINE_SLICE_B
+#if GRID_MCAST
+            const uint32_t k_iter = k_tile_start / k_block_max_tiles;
+#endif
+#if INLINE_SLICE_B && GRID_MCAST
+            cut_own_b(k_iter);
+#elif INLINE_SLICE_B
             slice_weight_block_inline<num_slices_b, cb_weight_raw, cb_weight_slices>(
                 weight_raw_cb, weight_slices_cb, kRawWeightSlotTiles, kWeightSlotTiles, k_block_tiles, block_n_tiles);
 #endif
@@ -521,6 +573,9 @@ void kernel_main() {
                 if (rotated_row_index >= block_m_tiles) {
                     row_offset = rotated_row_index - block_m_tiles;
                 }
+#if GRID_MCAST
+                cut_own_a(k_iter * block_m_tiles + row_iter);
+#else
 #if DUAL_NOC_A
                 const bool odd_row = (row_iter & 1u) != 0u;
                 const uint32_t cb_current_input_a = odd_row ? cb_input_a_alt : cb_input_a;
@@ -547,6 +602,7 @@ void kernel_main() {
                 }
 #else
                 input_a_cb.pop_front(k_block_max_tiles);
+#endif
 #endif
 
                 // Phase 2: pair matmuls across all `block_n_tiles <= 8` columns in full FP32 DEST.
@@ -699,18 +755,24 @@ void kernel_main() {
         // =========================================================================
         // No L1 accumulation needed; when HAS_EPILOGUE == 1 the planner guarantees `block_n_tiles <= 4`
         // so DEST[0..3] hold matmul outputs while DEST[4..7] serve as the bias/residual scratch buffer.
-#if INLINE_SLICE_B
+#if INLINE_SLICE_B && GRID_MCAST
+        cut_own_b(0);
+#elif INLINE_SLICE_B
         slice_weight_block_inline<num_slices_b, cb_weight_raw, cb_weight_slices>(
             weight_raw_cb, weight_slices_cb, kRawWeightSlotTiles, kWeightSlotTiles, k_tiles_total, block_n_tiles);
 #endif
         weight_slices_cb.wait_front(kWeightSlotTiles);
 
         for (uint32_t row_offset = 0; row_offset < block_m_tiles; ++row_offset) {
+#if GRID_MCAST
+            cut_own_a(row_offset);
+#else
             input_a_cb.wait_front(k_block_max_tiles);
             a_slices_cb.reserve_back(kASlicesSlotTiles);
             slice_input_row_to_bfp8<num_slices_a>(cb_input_a, cb_a_slices, quantized_slice_tmp_cb, k_tiles_total);
             a_slices_cb.push_back(kASlicesSlotTiles);
             input_a_cb.pop_front(k_block_max_tiles);
+#endif
 
             a_slices_cb.wait_front(kASlicesSlotTiles);
 #if HAS_RESID
