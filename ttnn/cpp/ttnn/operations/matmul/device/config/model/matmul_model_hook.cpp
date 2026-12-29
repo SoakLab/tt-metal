@@ -48,6 +48,19 @@ constexpr std::uint32_t kL1HeadroomBytes = 16 * 1024;
 // scored (MultiCore, or a layout the model doesn't cover), no margin applies.
 constexpr double kMinPredictedGain = 1.02;
 
+// The equation underrates the time of the reuse config where the output is wide, because every core then reads all of B
+// itself. Batches of 2048 wide outputs took 1.1 to 1.6 times as long as with the default config on a p150a, and those
+// of 1024 wide ones 0.8 times. The default selection has a narrower limit (should_split_by_batch).
+constexpr std::uint32_t kWidestReuseOutput = 32;
+
+// The equation overrates the time of bfloat8_b products with 32-bit sums. Fitted to 64 shapes on a p150a, each measured
+// with 16-bit and with 32-bit sums.
+constexpr double kSums32PredictedTime = 0.88;
+
+// HiFi2 with 32-bit sums has less than half the error of LoFi for bfloat8_b. It is taken where it is predicted to take
+// no longer than LoFi with 16-bit sums, and at most this many times as long as the fastest one.
+constexpr double kTimeForHalfTheError = 1.25;
+
 // What the last call chose: a pick, put into words only when something asks, or a text
 thread_local std::string last;
 thread_local std::shared_ptr<const Pick> last_shared;
@@ -416,8 +429,8 @@ std::optional<std::uint32_t> max_k_blocks(const MatmulDesc& p, const MatmulProgr
 
 // The widest K block a pick may use without 32-bit DST: the default config's. DST sums a whole K block in 16 bits there
 // and rounds every addition the same way, so the error grows with the block. 512x512x512 HiFi4 with a bfloat16 output:
-// 8e-3 with the default config's block, 1.5e-2 at 16 tiles. 32x4096x1024 HiFi2 with a bfloat8_b output: 1.7e-2 and 3.1e-2
-// (8.2e-3 for any block with 32-bit DST).
+// 8e-3 with the default config's block, 1.5e-2 at 16 tiles. 32x4096x1024 HiFi2 with a bfloat8_b output: 1.7e-2
+// and 3.1e-2 (8.2e-3 for any block with 32-bit DST).
 std::uint32_t widest_in0_block_16bit_dst(const MatmulDesc& p, const MatmulProgramConfig& defaults) {
     return default_in0_block_w(defaults, p.Kt).value_or(0);
 }
@@ -513,6 +526,80 @@ std::string validation_error(
     }
 }
 
+Pick select(
+    const Tensor& a,
+    const Tensor& b,
+    const std::optional<const Tensor>& bias,
+    const std::optional<Tensor>& output,
+    const ttnn::prim::MatmulParams& attributes,
+    const ConfigModel* learned_model,
+    bool fuses_activation,
+    std::uint32_t max_l1_space,
+    const Call& call);
+
+DeviceComputeKernelConfig with_changes(DeviceComputeKernelConfig config, const Pick& pick) {
+    config.fp32_dest_acc_en |= pick.sums_in_32_bits;
+    if (pick.hifi2) {
+        config.math_fidelity = tt::tt_metal::MathFidelity::HiFi2;
+    }
+    return config;
+}
+
+// The pick for a bfloat8_b product whose compute kernel config is ttnn's to choose, given the one for LoFi and 16-bit
+// sums. Two others are compared with it:
+// - LoFi and 32-bit sums. The K block may be wide there without losing precision (widest_in0_block_16bit_dst), which
+//   often is faster; the error is 1.9e-2 instead of 1.7e-2 to 2.0e-2. With bfloat4_b as the second input LoFi leaves
+//   out no bits, and the error is 8e-3 instead of 1.2e-2 to 1.9e-2, so equal time is enough.
+// - HiFi2 and 32-bit sums, with an error of 8e-3. It costs no time where the cores wait for the memory.
+Pick with_best_sums(
+    Pick pick,
+    const Tensor& a,
+    const Tensor& b,
+    const std::optional<const Tensor>& bias,
+    const std::optional<Tensor>& output,
+    const ttnn::prim::MatmulParams& attributes,
+    bool fuses_activation,
+    std::uint32_t max_l1_space,
+    const Call& call) {
+    const double before = pick.predicted_ns;
+    if (!std::isfinite(before)) {
+        return pick;
+    }
+    const auto other_sums = [&](bool hifi2) {
+        Pick changes;
+        changes.sums_in_32_bits = true;
+        changes.hifi2 = hifi2;
+        ttnn::prim::MatmulParams other = attributes;
+        other.compute_kernel_config = with_changes(*attributes.compute_kernel_config, changes);
+        std::string why;
+        auto other_call = describe(a, b, bias, other, why);
+        if (!other_call) {
+            return changes;
+        }
+        other_call->desc.padded_layouts = call.desc.padded_layouts;
+        other_call->hw.l1_cb_budget = call.hw.l1_cb_budget;
+        Pick made = select(a, b, bias, output, other, nullptr, fuses_activation, max_l1_space, *other_call);
+        made.sums_in_32_bits = true;
+        made.hifi2 = hifi2;
+        made.predicted_ns *= kSums32PredictedTime;
+        return made;
+    };
+    double fastest = before;
+    // With the default config 32-bit sums only cost time
+    if (Pick lofi = other_sums(false); (lofi.candidate && kMinPredictedGain * lofi.predicted_ns < before) ||
+                                       (call.desc.in1 == DataType::kBfloat4B && lofi.predicted_ns <= before)) {
+        fastest = lofi.predicted_ns;
+        pick = std::move(lofi);
+    }
+    if (call.desc.in0 == DataType::kBfloat8B && call.desc.in1 == DataType::kBfloat8B) {
+        if (Pick hifi2 = other_sums(true);
+            hifi2.predicted_ns <= before && hifi2.predicted_ns <= kTimeForHalfTheError * fastest) {
+            pick = std::move(hifi2);
+        }
+    }
+    return pick;
+}
+
 std::optional<MatmulProgramConfig> choose(
     const Tensor& a,
     const Tensor& b,
@@ -520,7 +607,8 @@ std::optional<MatmulProgramConfig> choose(
     const std::optional<Tensor>& output,
     const ttnn::prim::MatmulParams& attributes,
     bool learned,
-    bool fuses_activation) {
+    bool fuses_activation,
+    std::optional<DeviceComputeKernelConfig>* open_kernel_config) {
     const auto start = std::chrono::steady_clock::now();
     last_shared.reset();
     std::string why;
@@ -542,6 +630,11 @@ std::optional<MatmulProgramConfig> choose(
     if (fuses_activation) {
         call->key += 'f';
     }
+    const bool chooses_sums = open_kernel_config != nullptr && !learned && call->desc.out == DataType::kBfloat8B &&
+                              !call->desc.fp32_dest_acc && call->desc.packer_l1_acc;
+    if (chooses_sums) {
+        call->key += 's';
+    }
     call->desc.padded_layouts = !learned;
     const std::string& key = call->key;
     // A preallocated output is already outside the free L1 the budget starts from
@@ -552,15 +645,17 @@ std::optional<MatmulProgramConfig> choose(
 
     auto use = [&](const std::shared_ptr<const Pick>& shared) -> std::optional<MatmulProgramConfig> {
         const Pick& pick = *shared;
-        if (!pick.candidate) {
-            last_shared = shared;
-            return std::nullopt;
-        }
-        if (pick.cb_bytes > budget) {
+        if (pick.candidate && pick.cb_bytes > budget) {
             last = fmt::format("default: cached pick needs {} B of L1, {} B free now", pick.cb_bytes, budget);
             return std::nullopt;
         }
         last_shared = shared;
+        if (pick.sums_in_32_bits) {
+            *open_kernel_config = with_changes(*attributes.compute_kernel_config, pick);
+        }
+        if (!pick.candidate) {
+            return std::nullopt;
+        }
         return to_program_config(*pick.candidate);
     };
     const auto cached = picks.find(key);
@@ -580,11 +675,41 @@ std::optional<MatmulProgramConfig> choose(
         return use(cached);
     }
 
-    auto candidates = enumerate_candidates_with_narrower_grid(call->desc, call->hw);
+    Pick pick = select(a, b, bias, output, attributes, m, fuses_activation, max_l1_space, *call);
+    if (chooses_sums) {
+        pick = with_best_sums(std::move(pick), a, b, bias, output, attributes, fuses_activation, max_l1_space, *call);
+        if (pick.sums_in_32_bits) {
+            pick.description += pick.hifi2 ? ", with HiFi2 and 32-bit sums" : ", with 32-bit sums";
+        }
+    }
+    // Time of this selection; later calls reuse the pick and its description
+    pick.description += fmt::format(
+        " (selected in {} us)",
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
+    return use(cached ? picks.replace(key, std::move(pick)) : picks.insert(key, std::move(pick)));
+}
+
+// The pick for one call: a candidate, or the default config
+Pick select(
+    const Tensor& a,
+    const Tensor& b,
+    const std::optional<const Tensor>& bias,
+    const std::optional<Tensor>& output,
+    const ttnn::prim::MatmulParams& attributes,
+    const ConfigModel* learned_model,
+    bool fuses_activation,
+    std::uint32_t max_l1_space,
+    const Call& call) {
+    const bool learned = learned_model != nullptr;
+    const std::uint32_t budget = call.hw.l1_cb_budget;
+    auto candidates = enumerate_candidates_with_narrower_grid(call.desc, call.hw);
     std::string none_left = "no candidate fits L1";
     if (bias.has_value() || fuses_activation) {
         // The reuse factory fuses neither a row bias (matmul post-processes it for an explicit Reuse config) nor an
         // activation
+        std::erase_if(candidates, [](const Candidate& c) { return c.family == Family::kReuse; });
+    }
+    if (!learned && call.desc.Nt > kWidestReuseOutput) {
         std::erase_if(candidates, [](const Candidate& c) { return c.family == Family::kReuse; });
     }
     // Keep only the candidates within the precision bound (max_k_blocks), and score the default config with them
@@ -592,18 +717,18 @@ std::optional<MatmulProgramConfig> choose(
     std::optional<std::size_t> default_index;
     if (!candidates.empty()) {
         const MatmulProgramConfig defaults = default_config(a, b, bias, attributes);
-        if (const auto limit = max_k_blocks(call->desc, defaults)) {
+        if (const auto limit = max_k_blocks(call.desc, defaults)) {
             std::erase_if(
-                candidates, [&](const Candidate& c) { return k_blocks(call->desc, c.blocking.in0_block_w) > *limit; });
+                candidates, [&](const Candidate& c) { return k_blocks(call.desc, c.blocking.in0_block_w) > *limit; });
             none_left = *limit > 0
                             ? fmt::format("no candidate fits L1 with at most the default config's {} K blocks", *limit)
                             : "block-float output and the default config has no K blocking to compare with";
         }
-        if (!learned && !call->desc.fp32_dest_acc) {
-            const std::uint32_t widest = widest_in0_block_16bit_dst(call->desc, defaults);
+        if (!learned && !call.desc.fp32_dest_acc) {
+            const std::uint32_t widest = widest_in0_block_16bit_dst(call.desc, defaults);
             std::erase_if(candidates, [&](const Candidate& c) { return c.blocking.in0_block_w > widest; });
         }
-        const auto own = default_candidate(defaults, call->desc, call->hw);
+        const auto own = default_candidate(defaults, call.desc, call.hw);
         if (own && !candidates.empty() && !(fuses_activation && own->family == Family::kReuse)) {
             // The default config is often one of the candidates already: compare with that one rather than a copy,
             // which would rank after it on equal predictions
@@ -617,12 +742,12 @@ std::optional<MatmulProgramConfig> choose(
     }
     std::vector<double> predicted;
     if (learned) {
-        predicted = m->predict_ns(call->problem, candidates, call->arch);
+        predicted = learned_model->predict_ns(call.problem, candidates, call.arch);
     } else {
         ModelCache cache;
         for (const Candidate& c : candidates) {
             const auto input =
-                compute_model_input(call->problem, to_model_candidate(c), equation_params(call->arch), &cache);
+                compute_model_input(call.problem, to_model_candidate(c), equation_params(call.arch), &cache);
             predicted.push_back(
                 input.status == ScoreStatus::kOk ? input.base_ns : std::numeric_limits<double>::quiet_NaN());
         }
@@ -659,7 +784,7 @@ std::optional<MatmulProgramConfig> choose(
             break;
         }
         const Candidate& c = candidates[i];
-        const std::uint32_t bytes = circular_buffer_bytes(call->desc, call->hw, c);
+        const std::uint32_t bytes = circular_buffer_bytes(call.desc, call.hw, c);
         if (bytes > budget) {
             ++rejected_for_l1;
             continue;
@@ -679,6 +804,7 @@ std::optional<MatmulProgramConfig> choose(
         pick.candidate = c;
         pick.cb_bytes = bytes;
         pick.max_l1_space = max_l1_space;
+        pick.predicted_ns = predicted[i];
         pick.description = fmt::format(
             "{} (predicted {:.0f} ns, rank {} of {} candidates{})",
             config,
@@ -696,11 +822,10 @@ std::optional<MatmulProgramConfig> choose(
         (candidates.empty() || rejected_for_l1 > 0)) {
         pick.failed_budget = budget;
     }
-    // Time of this selection; later calls reuse the pick and its description
-    pick.description += fmt::format(
-        " (selected in {} us)",
-        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
-    return use(cached ? picks.replace(key, std::move(pick)) : picks.insert(key, std::move(pick)));
+    if (default_predicted_fastest) {
+        pick.predicted_ns = predicted[*default_index];
+    }
+    return pick;
 }
 
 }  // namespace
@@ -756,14 +881,22 @@ std::optional<MatmulProgramConfig> model_program_config(
     const std::optional<const Tensor>& bias,
     const std::optional<Tensor>& optional_output_tensor,
     const ttnn::prim::MatmulParams& attributes,
-    bool fuses_activation) {
+    bool fuses_activation,
+    std::optional<DeviceComputeKernelConfig>* open_kernel_config) {
     const bool learned = ttnn::CONFIG.get<"matmul_model_config">();
     if (!learned && !ttnn::CONFIG.get<"matmul_equation_config">()) {
         return std::nullopt;
     }
     try {
         return choose(
-            input_tensor_a, input_tensor_b, bias, optional_output_tensor, attributes, learned, fuses_activation);
+            input_tensor_a,
+            input_tensor_b,
+            bias,
+            optional_output_tensor,
+            attributes,
+            learned,
+            fuses_activation,
+            open_kernel_config);
     } catch (const std::exception& e) {
         last = std::string("default: selector error: ") + e.what();
     } catch (...) {

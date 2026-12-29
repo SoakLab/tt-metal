@@ -1324,7 +1324,8 @@ void py_module(nb::module_& mod) {
         nb::arg("input_tensor_a"),
         nb::arg("input_tensor_b"),
         nb::arg("parameters"),
-        nb::arg("optional_output_tensors"));
+        nb::arg("optional_output_tensors"),
+        nb::arg("has_bias") = false);
 }
 
 }  // namespace ttnn::operations::matmul

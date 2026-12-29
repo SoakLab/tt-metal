@@ -51,9 +51,14 @@ While `matmul_model_config` is off, the same candidates are ranked by the analyt
   with.
 - **Candidates.** Also 2D layouts whose per-core sizes are up to 7% above the smallest that cover the output, because
   the smallest often divides badly into blocks (512 tiles over 11 columns are 47 per core, a prime).
+  No Reuse layouts for outputs more than 32 tiles wide, whose time the equation underrates.
 - **Precision.** Without fp32 accumulation DST sums a K block in 16 bits, and the error grows with the block. So K
-  blocks wider than the default config's are left out then, except up to 16 tiles for a bfp8_b or bfp4_b output, whose
-  own rounding is larger than that error.
+  blocks wider than the default config's are left out then.
+- **Sums and fidelity of a bfp8_b product.** Where the caller gives no compute kernel config, the pick for LoFi and
+  16-bit sums is compared with one for 32-bit sums, and with one for HiFi2 and 32-bit sums if both inputs are bfp8_b
+  (`with_best_sums`). HiFi2 has less than half the error; it is taken where it is predicted to take no longer than
+  LoFi with 16-bit sums, and at most 1.25 times as long as the fastest of the three. With a bfp4_b second input LoFi
+  leaves out no bits and 32-bit sums alone have that error, so they are taken when predicted no slower.
 - **Activation.** relu, relu6, gelu, silu, tanh and sigmoid of `ttnn.linear` run in the matmul kernel instead of a
   separate op, which saves writing the product and reading it back.
 

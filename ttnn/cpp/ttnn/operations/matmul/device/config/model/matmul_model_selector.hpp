@@ -10,6 +10,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -60,6 +61,11 @@ struct Pick {
     std::string description;
     // No candidate, for lack of L1: the per-core budget it had (the pick is made again when more is free)
     std::optional<std::uint32_t> failed_budget;
+    // Predicted time of what the pick runs, the default config included; NaN when it can't be scored
+    double predicted_ns = std::numeric_limits<double>::quiet_NaN();
+    // Where the caller left the compute kernel config open: the pick holds with these changes to it
+    bool sums_in_32_bits = false;
+    bool hifi2 = false;
 };
 
 // Process-wide map from a matmul's full signature (shapes, dtypes, layouts, memory configs, transposes, bias,

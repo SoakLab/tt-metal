@@ -3812,7 +3812,8 @@ MatmulParams create_matmul_attributes(
     const Tensor& input_tensor_a,
     const Tensor& input_tensor_b,
     const MatmulParams& parameters,
-    const std::vector<std::optional<Tensor>>& optional_output_tensors) {
+    const std::vector<std::optional<Tensor>>& optional_output_tensors,
+    bool has_bias) {
     tt::tt_metal::distributed::MeshDevice* device = input_tensor_a.device();
     TT_FATAL(device != nullptr, "Operand to matmul must be on device");
     auto arch = device->arch();
@@ -3876,13 +3877,31 @@ MatmulParams create_matmul_attributes(
         }
     }
     bool is_float_32 = output_dtype == DataType::FLOAT32;
+    bool default_fp32_acc = is_float_32;
+    bool default_l1_acc = !is_float_32;
+    // Better defaults where ttnn is free to choose the config, measured on a Blackhole p150a (110 cores):
+    // - BFLOAT16: summing in 16 bits loses more than the inputs do, and more the wider the K block is. Summing in 32
+    //   bits gives an error of 5e-3 for every shape at about the same speed.
+    // - BFLOAT8_B: the config model chooses between 16 and 32 bits, by the time (with_best_sums).
+    // - BFLOAT4_B with a bias: the product waits for the bias in BFLOAT4_B unless the sums have 32 bits.
+    // - FLOAT32: accumulating in L1 in the packer gives the same error and is faster.
+    // A given program config or core grid keeps the old defaults, since its subblocks may need all 8 DST tiles, and so
+    // do sharded tensors, whose L1 may have no room for 32-bit intermediates.
+    const bool is_free_to_choose = arch == tt::ARCH::BLACKHOLE && !has_program_config && !has_user_grid &&
+                                   !input_tensor_a.is_sharded() && !input_tensor_b.is_sharded() &&
+                                   !output_mem_config.is_sharded();
+    if (is_free_to_choose) {
+        default_fp32_acc |= output_dtype == DataType::BFLOAT16 && !are_inputs_low_precision_df;
+        default_fp32_acc |= output_dtype == DataType::BFLOAT4_B && has_bias;
+        default_l1_acc = true;
+    }
     auto kernel_config_val = init_device_compute_kernel_config(
         arch,
         parameters.compute_kernel_config,
         math_fidelity,
         /*default_approx_mode=*/false,
-        /*default_fp32_acc=*/is_float_32,
-        /*default_l1_acc=*/!is_float_32);
+        /*default_fp32_acc=*/default_fp32_acc,
+        /*default_l1_acc=*/default_l1_acc);
     ttnn::verify_numerical_configuration(arch, parameters.compute_kernel_config);
     auto in0_tile = operations::matmul::utilities::get_matmul_tile(input_tensor_a, parameters.transpose_a);
     auto in1_tile = operations::matmul::utilities::get_matmul_tile(input_tensor_b, parameters.transpose_b);

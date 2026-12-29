@@ -74,7 +74,8 @@ MatmulParams create_matmul_attributes(
     const Tensor& input_tensor_a,
     const Tensor& input_tensor_b,
     const MatmulParams& parameters,
-    const std::vector<std::optional<Tensor>>& optional_output_tensors);
+    const std::vector<std::optional<Tensor>>& optional_output_tensors,
+    bool has_bias = false);
 
 }  // namespace ttnn::prim
 

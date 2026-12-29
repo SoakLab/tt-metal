@@ -398,8 +398,8 @@ static bool auto_config_reads_nd_dram_b(
         (detail::is_input_batched(input_tensor_b.logical_shape()) && parameters.user_core_coord.has_value())) {
         return false;
     }
-    auto matmul_struct =
-        ttnn::prim::create_matmul_attributes(input_tensor_a, input_tensor_b, parameters, {optional_output_tensor});
+    auto matmul_struct = ttnn::prim::create_matmul_attributes(
+        input_tensor_a, input_tensor_b, parameters, {optional_output_tensor}, bias.has_value());
     const uint32_t bias_single_tile_size =
         bias.has_value() ? tt::tile_size(datatype_to_dataformat_converter(bias->dtype())) : 0;
     return std::holds_alternative<MatmulMultiCoreReuseMultiCastProgramConfig>(get_program_config(
@@ -591,8 +591,8 @@ static ttnn::Tensor bound_matmul(
 
     //----------------------------------------------------------------------------------------------
     // The following code is replicated from matmul_op.cpp and helps determine the program config
-    auto matmul_struct =
-        ttnn::prim::create_matmul_attributes(input_tensor_a, input_tensor_b, parameters, {optional_output_tensor});
+    auto matmul_struct = ttnn::prim::create_matmul_attributes(
+        input_tensor_a, input_tensor_b, parameters, {optional_output_tensor}, bias.has_value());
 
     uint32_t bias_single_tile_size = 0;
     if (bias.has_value()) {
@@ -700,11 +700,12 @@ static ttnn::Tensor bound_matmul(
     }
 
     auto attributes = ttnn::prim::create_matmul_attributes(
-        input_tensor_a_adjusted, input_tensor_b_adjusted, parameters, {matmul_output_tensor});
+        input_tensor_a_adjusted, input_tensor_b_adjusted, parameters, {matmul_output_tensor}, bias.has_value());
 
     // The matmul config model (opt-in, ttnn.CONFIG.matmul_model_config) or its equation alone (on by default,
     // ttnn.CONFIG.matmul_equation_config) chooses the program config, once per matmul, for the inputs, bias and
-    // attributes the device op gets. The compute kernel config stays the one resolved above without a program config;
+    // attributes the device op gets. The compute kernel config stays the one resolved above without a program config,
+    // unless the caller left it open and the equation finds a better one for a bfloat8_b product;
     // nullopt keeps the default selection (prim::matmul's get_program_config). With both flags off nothing but the
     // flags is read.
     const bool learned_config = ttnn::CONFIG.get<"matmul_model_config">();
@@ -718,13 +719,18 @@ static ttnn::Tensor bound_matmul(
                                       !input_tensor_a_adjusted.is_sharded() && !input_tensor_b_adjusted.is_sharded() &&
                                       !attributes.output_mem_config.is_sharded() && !attributes.global_cb.has_value() &&
                                       !attributes.sub_device_id.has_value();
+        std::optional<DeviceComputeKernelConfig> kernel_config;
         attributes.program_config = model::model_program_config(
             input_tensor_a_adjusted,
             input_tensor_b_adjusted,
             post_process_bias ? std::nullopt : bias,
             matmul_output_tensor,
             attributes,
-            fuses_activation);
+            fuses_activation,
+            parameters.compute_kernel_config.has_value() ? nullptr : &kernel_config);
+        if (kernel_config.has_value()) {
+            attributes.compute_kernel_config = kernel_config;
+        }
         if (fuses_activation) {
             MatmulProgramConfig config = attributes.program_config.has_value() ? attributes.program_config.value()
                                                                                : get_program_config(

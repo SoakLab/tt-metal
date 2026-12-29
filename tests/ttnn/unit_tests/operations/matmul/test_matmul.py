@@ -2374,11 +2374,13 @@ def test_matmul_with_core_grid(device, batch_size):
 
 def _run_and_check_split(a, b, expect_split, **kwargs):
     """Runs ttnn.matmul once and asserts whether it ran the batched config's reuse-optimized factory."""
-    ttnn.graph.begin_graph_capture(ttnn.graph.RunMode.NORMAL)
-    try:
-        output = ttnn.matmul(a, b, **kwargs)
-    finally:
-        captured = ttnn.graph.end_graph_capture()
+    # The rule under test belongs to the default selection, so the equation may not choose (test_matmul_equation_config.py)
+    with ttnn.manage_config("matmul_equation_config", False):
+        ttnn.graph.begin_graph_capture(ttnn.graph.RunMode.NORMAL)
+        try:
+            output = ttnn.matmul(a, b, **kwargs)
+        finally:
+            captured = ttnn.graph.end_graph_capture()
     # Only the batched config (MatmulMultiCoreReuseProgramConfig) runs the reuse-optimized factory.
     factories = [
         node["params"].get("program_factory_type") for node in captured if node["node_type"] == "function_start"
