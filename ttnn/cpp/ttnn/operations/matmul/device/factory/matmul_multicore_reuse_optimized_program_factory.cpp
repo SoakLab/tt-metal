@@ -429,6 +429,17 @@ ttnn::device_operation::ProgramArtifacts MatmulMultiCoreReuseOptimizedProgramFac
     if (bias.has_value()) {
         reader_writer_defines["FUSE_BIAS"] = "1";
     }
+    // Reads come in about twice as fast over NoC 0 as over NoC 1 when many cores read from DRAM (writes the other way
+    // round). in0 is read over NoC 0 and in1 over NoC 1, next to the output. When in1 is the larger operand it would
+    // hold everything up there, so the in0 kernel reads both. (Not with a batch broadcast, which walks in1 by its own
+    // strides.)
+    const bool in0_kernel_reads_in1 =
+        !in0_is_sharded && !in1_is_sharded && !batch_broadcast.has_value() &&
+        10 * in1_block_num_tiles * in1_single_tile_size > 11 * in0_block_num_tiles * in0_single_tile_size;
+    if (in0_kernel_reads_in1) {
+        reader_defines["READS_IN1"] = "1";
+        reader_writer_defines["IN1_READ_BY_IN0_KERNEL"] = "1";
+    }
 
     std::map<std::string, std::string> mm_kernel_defines;
     if (packer_l1_acc_en) {
@@ -576,6 +587,20 @@ ttnn::device_operation::ProgramArtifacts MatmulMultiCoreReuseOptimizedProgramFac
             },
         .hw_config = ttnn::create_writer_datamovement_config(),
     };
+    if (in0_kernel_reads_in1) {
+        reader.dfb_bindings.push_back(reader_writer.dfb_bindings.front());
+        reader_writer.dfb_bindings.erase(reader_writer.dfb_bindings.begin());
+        reader.tensor_bindings.push_back(reader_writer.tensor_bindings.front());
+        reader_writer.tensor_bindings.erase(reader_writer.tensor_bindings.begin());
+        reader.compile_time_args.insert({"in1_tensor_stride_w", static_cast<uint32_t>(in1_tensor_stride_w)});
+        reader.compile_time_args.insert({"in1_tensor_stride_h", static_cast<uint32_t>(in1_tensor_stride_h)});
+        reader.compile_time_args.insert(
+            {"in1_tensor_next_block_stride", static_cast<uint32_t>(in1_tensor_next_block_stride)});
+        reader.compile_time_args.insert({"in1_block_w", per_core_N});
+        reader.compile_time_args.insert({"in1_block_num_tiles", in1_block_num_tiles});
+        reader.compile_time_args.insert({"KtNt", K * N});
+        reader.runtime_arg_schema.runtime_arg_names.push_back("in1_tensor_start_tile_id");
+    }
     if (bias.has_value()) {
         reader_writer.dfb_bindings.push_back(DFBBinding{
             .dfb_spec_name = BIAS_DFB,
@@ -782,6 +807,11 @@ ttnn::device_operation::ProgramArtifacts MatmulMultiCoreReuseOptimizedProgramFac
             // Broadcast over batch, single block per element (start_m_block == start_n_block == 0
             // under the bias FATAL): the whole [M, N] bias starts at tile 0.
             AddRuntimeArgsForNode(reader_writer_run_args.runtime_arg_values, core, {{"in3_tensor_start_tile_id", 0u}});
+        }
+
+        if (in0_kernel_reads_in1) {
+            AddRuntimeArgsForNode(
+                reader_run_args.runtime_arg_values, core, {{"in1_tensor_start_tile_id", in1_start_tile_id}});
         }
 
         num_blocks_written += num_output_blocks_per_core;

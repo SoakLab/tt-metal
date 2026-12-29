@@ -140,7 +140,8 @@ static NamedRuntimeArgs build_in1_sender_writer_args(
     uint32_t N,
     uint32_t in1_tensor_start_tile_id_stride,
     bool has_bias,
-    bool output_is_sharded) {
+    bool output_is_sharded,
+    bool in0_kernel_only_receives) {
     NamedRuntimeArgs args = {
         {"in1_tensor_start_tile_id", in1_tensor_start_tile_id_stride * in1_idx},
         {"out_tensor_start_tile_id", ((std::uint32_t)in1_idx * per_core_N) + (in0_idx * per_core_M * N)},
@@ -162,6 +163,7 @@ static NamedRuntimeArgs build_in1_sender_writer_args(
     }
     if (!output_is_sharded) {
         args.emplace_back("last_num_blocks_w_dim", last_col ? pad.last_out_num_blocks_w : pad.out_num_blocks_x);
+        args.emplace_back("noc_1_is_shared", in0_kernel_only_receives);
     }
     return args;
 }
@@ -177,7 +179,8 @@ static NamedRuntimeArgs build_in1_receiver_writer_args(
     uint32_t per_core_M,
     uint32_t per_core_N,
     uint32_t N,
-    bool output_is_sharded) {
+    bool output_is_sharded,
+    bool in0_kernel_only_receives) {
     NamedRuntimeArgs args = {
         {"out_tensor_start_tile_id", ((std::uint32_t)in1_idx * per_core_N) + (in0_idx * per_core_M * N)},
         // padding args (WRITER)
@@ -196,6 +199,7 @@ static NamedRuntimeArgs build_in1_receiver_writer_args(
     if (!output_is_sharded) {
         args.emplace_back("last_num_blocks_h_dim", last_row ? pad.last_out_num_blocks_h : pad.out_num_blocks_y);
         args.emplace_back("last_num_blocks_w_dim", last_col ? pad.last_out_num_blocks_w : pad.out_num_blocks_x);
+        args.emplace_back("noc_1_is_shared", in0_kernel_only_receives);
     }
     return args;
 }
@@ -413,6 +417,9 @@ static ttnn::device_operation::ProgramArtifacts create_program_mcast_in0_in1_spe
     // block: spill and reload advance the region's pointers by one block, which only wraps back to the start
     // when the region holds exactly one block (#58046).
     bool do_not_inplace_interm0_out_CB = output_is_sharded && (per_core_M != out_block_h || per_core_N != out_block_w);
+    const bool share_out_interm_buffer =
+        !(do_not_inplace_interm0_out_CB || (interm0_data_format != output_data_format) ||
+          (untilize_out && ((out_block_w / out_subblock_w) > 1)));
 
     uint32_t in0_block_h = out_block_h;
     uint32_t in1_block_w = out_block_w;
@@ -721,6 +728,17 @@ static ttnn::device_operation::ProgramArtifacts create_program_mcast_in0_in1_spe
         mm_kernel_in1_sender_writer_defines["OUT_SHARDED"] = "1";
         mm_kernel_in1_receiver_writer_defines["OUT_SHARDED"] = "1";
         mm_kernel_in1_receiver_writer_other_noc_setup_defines["OUT_SHARDED"] = "1";
+    } else {
+        // See output_writer.hpp.
+        for (auto* defines :
+             {&mm_kernel_in1_sender_writer_defines,
+              &mm_kernel_in1_receiver_writer_defines,
+              &mm_kernel_in1_receiver_writer_other_noc_setup_defines}) {
+            (*defines)["OUTPUT_NOC_ARG"] = "1";
+            if (!share_out_interm_buffer) {
+                (*defines)["OUTPUT_HAS_OWN_BUFFER"] = "1";
+            }
+        }
     }
 
     // The fused bias add reads the partials buffer as an FPU operand (SrcA), so UnpackToDest cannot be
@@ -780,10 +798,6 @@ static ttnn::device_operation::ProgramArtifacts create_program_mcast_in0_in1_spe
     //                      Build DataflowBufferSpecs
     ////////////////////////////////////////////////////////////////////////////
     // Declaration order mirrors the legacy CB creation order so the L1 layout is unchanged.
-    const bool share_out_interm_buffer =
-        !(do_not_inplace_interm0_out_CB || (interm0_data_format != output_data_format) ||
-          (untilize_out && ((out_block_w / out_subblock_w) > 1)));
-
     DataflowBufferSpec in0_dfb_spec{
         .unique_id = IN0_DFB,
         .entry_size = in0_aligned_tile_size,
@@ -1029,6 +1043,8 @@ static ttnn::device_operation::ProgramArtifacts create_program_mcast_in0_in1_spe
         }
 
         if (in0_idx < num_blocks_y and in1_idx < num_blocks_x) {
+            // Then it leaves the write command buffer of its NoC alone.
+            const bool in0_kernel_only_receives = !in0_block_sharded && in1_idx != 0;
             // in1 sender
             if (in0_idx == 0) {
                 NamedRuntimeArgs args = build_in1_sender_writer_args(
@@ -1041,7 +1057,8 @@ static ttnn::device_operation::ProgramArtifacts create_program_mcast_in0_in1_spe
                     N,
                     in1_tensor_start_tile_id_stride,
                     /*has_bias=*/bias_mesh.has_value(),
-                    output_is_sharded);
+                    output_is_sharded,
+                    in0_kernel_only_receives);
 
                 // DRAM width-sharded in1 needs a per-node bank assignment; height-sharded needs none
                 // (bank and offset come from compile-time args plus the batch index).
@@ -1066,7 +1083,8 @@ static ttnn::device_operation::ProgramArtifacts create_program_mcast_in0_in1_spe
                     per_core_M,
                     per_core_N,
                     N,
-                    output_is_sharded);
+                    output_is_sharded,
+                    in0_kernel_only_receives);
 
                 // left half
                 if ((core.x - start_core_x) <= half_core || (transpose_mcast and core.y == start_core_y)) {
@@ -1340,6 +1358,7 @@ static ttnn::device_operation::ProgramArtifacts create_program_mcast_in0_in1_spe
         }
         if (!output_is_sharded) {
             in1_sender_rtas.emplace_back("last_num_blocks_w_dim");
+            in1_sender_rtas.emplace_back("noc_1_is_shared");
         }
         if (in1_is_sharded and in1_is_dram) {
             if (in1_is_width_sharded) {
@@ -1439,6 +1458,7 @@ static ttnn::device_operation::ProgramArtifacts create_program_mcast_in0_in1_spe
             if (!output_is_sharded) {
                 rtas.emplace_back("last_num_blocks_h_dim");
                 rtas.emplace_back("last_num_blocks_w_dim");
+                rtas.emplace_back("noc_1_is_shared");
             }
             k.runtime_arg_schema.runtime_arg_names = std::move(rtas);
             return k;

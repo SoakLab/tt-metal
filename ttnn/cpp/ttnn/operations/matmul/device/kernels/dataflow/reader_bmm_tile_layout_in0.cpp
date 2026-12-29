@@ -42,6 +42,22 @@ void kernel_main() {
     constexpr auto m_blocks_per_batch = get_arg(args::m_blocks_per_batch);
     constexpr auto in0_m_block_stride = get_arg(args::in0_m_block_stride);
 
+#ifdef READS_IN1
+    // This kernel then reads in1 too, and the other data movement kernel only writes (see the program factory).
+    auto in1_tensor_start_tile_id = get_arg(args::in1_tensor_start_tile_id);
+    constexpr auto in1_tensor_stride_w = get_arg(args::in1_tensor_stride_w);
+    constexpr auto in1_tensor_stride_h = get_arg(args::in1_tensor_stride_h);
+    constexpr auto in1_tensor_next_block_stride = get_arg(args::in1_tensor_next_block_stride);
+    constexpr auto in1_block_w = get_arg(args::in1_block_w);
+    constexpr auto in1_block_num_tiles = get_arg(args::in1_block_num_tiles);
+    constexpr auto KtNt = get_arg(args::KtNt);
+    DataflowBuffer dfb_in1(dfb::in1);
+    constexpr uint32_t in1_single_tile_size_bytes = get_tile_size(dfb::in1);
+    constexpr uint32_t in1_aligned_tile_size_bytes =
+        (in1_single_tile_size_bytes + (DRAM_ALIGNMENT - 1)) & ~(DRAM_ALIGNMENT - 1);
+    const auto s1 = TensorAccessor(tensor::in1);
+#endif
+
     const Noc noc;
     // in0 block staging: the reader fills it, the compute kernel drains it.
     DataflowBuffer dfb_in0(dfb::in0);
@@ -96,6 +112,9 @@ void kernel_main() {
 #endif
     for (uint32_t b = 0; b < batch; ++b) {
         uint32_t in0_tensor_current_block_start_tile_id = in0_tensor_start_tile_id;
+#ifdef READS_IN1
+        uint32_t in1_tensor_current_block_start_tile_id = in1_tensor_start_tile_id;
+#endif
         for (uint32_t block = 0; block < num_blocks; ++block) {
             dfb_in0.reserve_back(in0_block_num_tiles);
 
@@ -136,9 +155,33 @@ void kernel_main() {
             }
             in0_tensor_current_block_start_tile_id += in0_tensor_next_block_stride;
 
+#ifdef READS_IN1
+            dfb_in1.reserve_back(in1_block_num_tiles);
+            uint32_t in1_write_offset = 0;
+            uint32_t in1_tensor_row_start_tile_id = in1_tensor_current_block_start_tile_id;
+            for (uint32_t h = 0; h < in0_block_w; ++h) {
+                uint32_t in1_tensor_tile_id = in1_tensor_row_start_tile_id;
+                for (uint32_t w = 0; w < in1_block_w; ++w) {
+                    noc.async_read(
+                        s1,
+                        dfb_in1,
+                        in1_single_tile_size_bytes,
+                        {.page_id = in1_tensor_tile_id},
+                        {.offset_bytes = in1_write_offset});
+                    in1_write_offset += in1_aligned_tile_size_bytes;
+                    in1_tensor_tile_id += in1_tensor_stride_w;
+                }
+                in1_tensor_row_start_tile_id += in1_tensor_stride_h;
+            }
+            in1_tensor_current_block_start_tile_id += in1_tensor_next_block_stride;
+#endif
+
             noc.async_read_barrier();
 
             dfb_in0.push_back(in0_block_num_tiles);
+#ifdef READS_IN1
+            dfb_in1.push_back(in1_block_num_tiles);
+#endif
         }
         if (++m_block == m_blocks_per_batch) {
             // Next batch, first M block
@@ -147,6 +190,11 @@ void kernel_main() {
             in0_tensor_start_tile_id = batch_broadcast_offset(++out_batch, batch_dims, in0_batch_strides);
 #else
             in0_tensor_start_tile_id += MtKt - (m_blocks_per_batch - 1) * in0_m_block_stride;
+#ifdef READS_IN1
+            if (bcast_B == 0) {
+                in1_tensor_start_tile_id += KtNt;
+            }
+#endif
 #endif
         } else {
             in0_tensor_start_tile_id += in0_m_block_stride;

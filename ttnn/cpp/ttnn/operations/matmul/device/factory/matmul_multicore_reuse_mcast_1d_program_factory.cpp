@@ -3641,6 +3641,12 @@ static ttnn::device_operation::ProgramArtifacts create_program_mcast_in0_artifac
             in0_B * out_shard_tiles,
             std::numeric_limits<uint16_t>::max());
         mm_kernel_in1_sender_writer_defines["OUT_SHARDED"] = "1";
+    } else {
+        // See output_writer.hpp.
+        mm_kernel_in1_sender_writer_defines["OUTPUT_NOC_ARG"] = "1";
+        if (interm0_data_format != output_data_format || (untilize_out && in1_num_subblocks > 1)) {
+            mm_kernel_in1_sender_writer_defines["OUTPUT_HAS_OWN_BUFFER"] = "1";
+        }
     }
 
     // in1 is the reader of weights/output writer, and we choose to make it use the optimized reader noc
@@ -4214,6 +4220,7 @@ static ttnn::device_operation::ProgramArtifacts create_program_mcast_in0_artifac
         }
         if (!output_is_sharded) {
             in1_sender_rta_names.push_back("last_num_blocks_w_dim");
+            in1_sender_rta_names.push_back("noc_1_is_shared");
         }
         in1_sender.runtime_arg_schema = {.runtime_arg_names = std::move(in1_sender_rta_names)};
         if (batch_broadcast.has_value()) {
@@ -4520,6 +4527,9 @@ static ttnn::device_operation::ProgramArtifacts create_program_mcast_in0_artifac
             if (!output_is_sharded) {
                 in1_sender_run_args.runtime_arg_values["last_num_blocks_w_dim"][core] =
                     last_x ? last_out_num_blocks_w : out_num_blocks_x;
+                // An in0 receiver leaves the write command buffer of its NoC alone.
+                in1_sender_run_args.runtime_arg_values["noc_1_is_shared"][core] =
+                    static_cast<uint32_t>(!in0_is_sharded && core != start_core);
             }
         }
     }
@@ -5694,6 +5704,14 @@ static ttnn::device_operation::ProgramArtifacts create_program_mcast_in1_artifac
             std::numeric_limits<uint16_t>::max());
         mm_kernel_in1_sender_writer_defines["OUT_SHARDED"] = "1";
         mm_kernel_in1_receiver_writer_defines["OUT_SHARDED"] = "1";
+    } else {
+        // See output_writer.hpp.
+        for (auto* defines : {&mm_kernel_in1_sender_writer_defines, &mm_kernel_in1_receiver_writer_defines}) {
+            (*defines)["OUTPUT_NOC_ARG"] = "1";
+            if (interm0_data_format != output_data_format || (untilize_out && in1_num_subblocks > 1)) {
+                (*defines)["OUTPUT_HAS_OWN_BUFFER"] = "1";
+            }
+        }
     }
 
     // in1 is the reader of weights/output writer, and we choose to make it use the optimized reader noc
@@ -6028,6 +6046,7 @@ static ttnn::device_operation::ProgramArtifacts create_program_mcast_in1_artifac
         }
         if (!output_is_sharded) {
             in1_sender_rta_names.push_back("last_num_blocks_w_dim");
+            in1_sender_rta_names.push_back("noc_1_is_shared");
         }
         in1_sender.runtime_arg_schema = {.runtime_arg_names = std::move(in1_sender_rta_names)};
         if (batch_broadcast.has_value()) {
@@ -6110,6 +6129,7 @@ static ttnn::device_operation::ProgramArtifacts create_program_mcast_in1_artifac
         if (!output_is_sharded) {
             in1_receiver_rta_names.push_back("last_num_blocks_h_dim");
             in1_receiver_rta_names.push_back("last_num_blocks_w_dim");
+            in1_receiver_rta_names.push_back("noc_1_is_shared");
         }
         in1_receiver.runtime_arg_schema = {.runtime_arg_names = std::move(in1_receiver_rta_names)};
         kernels.push_back(std::move(in1_receiver));
@@ -6364,6 +6384,9 @@ static ttnn::device_operation::ProgramArtifacts create_program_mcast_in1_artifac
             if (!output_is_sharded) {
                 in1_sender_run_args.runtime_arg_values["last_num_blocks_w_dim"][core] =
                     last_x ? last_out_num_blocks_w : out_num_blocks_x;
+                // The in0 kernel only reads here.
+                in1_sender_run_args.runtime_arg_values["noc_1_is_shared"][core] =
+                    static_cast<uint32_t>(!in0_is_sharded);
             }
         }
         // in0 sender and in1 receiver
@@ -6391,6 +6414,8 @@ static ttnn::device_operation::ProgramArtifacts create_program_mcast_in1_artifac
                     last_y ? last_out_num_blocks_h : out_num_blocks_y;
                 in1_receiver_run_args.runtime_arg_values["last_num_blocks_w_dim"][core] =
                     last_x ? last_out_num_blocks_w : out_num_blocks_x;
+                in1_receiver_run_args.runtime_arg_values["noc_1_is_shared"][core] =
+                    static_cast<uint32_t>(!in0_is_sharded);
             }
         }
 

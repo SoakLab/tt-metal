@@ -455,7 +455,11 @@ void kernel_main() {
             in0_tensor_start_tile_id = in0_batch_start_tile_id;
         }
     }
-    noc.async_write_barrier();
+    // Without multicasts nothing was written here, and the output may be leaving over this NoC (output_writer.hpp): its
+    // writes are in the hardware's count of this NoC but not in this kernel's, so a barrier would never return.
+    if constexpr (in0_mcast.active) {
+        noc.async_write_barrier();
+    }
 
 #ifdef SPARSITY
     // When nnz was supplied, the receiver and compute kernels loop exactly num_batch_compute times.

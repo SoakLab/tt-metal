@@ -107,6 +107,15 @@ public:
     template <SourceL1Guard SOURCE_GUARD = SourceL1Guard::Guard>
     FORCE_INLINE void send(uint32_t src_l1, uint32_t dst_l1, uint32_t size, uint32_t value = VALID);
 
+    // Whether the next send() would start at once, for a sender with other work to move on until then.
+    FORCE_INLINE bool receivers_ready() const {
+        if constexpr (PRE_HANDSHAKE) {
+            return consumer_ready_.value() == args_.ack_count;
+        } else {
+            return true;
+        }
+    }
+
     // ===== CONTROL channel (a signal with no data block) =====
     // Handle receiver readiness when enabled, then broadcast a control signal.
     // Flag sends `value`; Counter records one event. Pairs with ReceiverPipe::receive_signal(round).
@@ -190,6 +199,27 @@ public:
 
     // Handle receiver readiness, then wait for data from the sender selected by the absolute work round.
     FORCE_INLINE void receive(uint32_t round = 0);
+
+    // receive() that calls while_waiting() until the data is there, for a receiver with other work to move on until
+    // then. while_waiting() must not touch this pipe.
+    template <typename WhileWaiting>
+    FORCE_INLINE void receive_while(WhileWaiting while_waiting, uint32_t round = 0) {
+        if constexpr (PRE_HANDSHAKE) {
+            const uint32_t pair = NUM_SENDERS == 1 ? 0 : mcast_wire::SENDER_COORD_WORDS * (round % NUM_SENDERS);
+            consumer_ready_.up(
+                noc_,
+                NUM_SENDERS == 1 ? fixed_sender_x_ : coords_[pair + mcast_wire::SENDER_X],
+                NUM_SENDERS == 1 ? fixed_sender_y_ : coords_[pair + mcast_wire::SENDER_Y],
+                1);
+        }
+        constexpr bool counts = DATA_READY_SIGNAL == DataReadySignal::Counter;
+        while (data_ready_.value() < (counts ? round + 1 : VALID)) {
+            while_waiting();
+        }
+        if constexpr (!counts) {
+            data_ready_.set(INVALID);
+        }
+    }
 
     // Transport-compatible receive used by kernels that may also be configured for chain forwarding.
     // Hardware multicast lands the payload directly, so dst_l1 and size_bytes are intentionally ignored.

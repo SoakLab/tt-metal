@@ -27,6 +27,7 @@
 #include "api/tensor/noc_traits.h"
 #include "experimental/kernel_args.h"
 #include "ttnn/cpp/ttnn/kernel_lib/mcast/kernel/mcast_args_metal2.hpp"
+#include "ttnn/operations/matmul/device/kernels/dataflow/output_writer.hpp"
 
 void kernel_main() {
     // READER
@@ -108,24 +109,63 @@ void kernel_main() {
 
     // WRITER
     // single-tile
-    const uint32_t output_single_tile_size_bytes = dfb_out.get_tile_size();
+    constexpr uint32_t output_single_tile_size_bytes = get_tile_size(dfb::out);
 
     // WRITER
     const auto s = TensorAccessor(tensor::out);
     // `s` is only consumed inside the `#ifndef OUT_SHARDED` write path below; mark it used so
     // sharded builds don't warn (-Wunused-but-set-variable).
     (void)s;
+#if defined(FUSE_OP_ALL_GATHER) || defined(FUSE_OP_REDUCE_SCATTER) || defined(SPARSITY)
+    constexpr bool single_output_block = false;
+#else
+    constexpr bool single_output_block = batch * num_blocks_h_dim * num_blocks_w_dim == 1;
+#endif
+#ifndef OUT_SHARDED
+    using Writer = OutputWriter<
+        decltype(s),
+        out_subblock_h,
+        out_subblock_w,
+        out_tensor_stride_w,
+        out_tensor_stride_h,
+        out_tensor_next_subblock_stride_w,
+        out_tensor_next_subblock_stride_h,
+        output_single_tile_size_bytes,
+        single_output_block>;
+#ifdef OUTPUT_NOC_ARG
+    Writer writer(dfb_out, s, get_arg(args::noc_1_is_shared) != 0);
+#else
+    Writer writer(dfb_out, s, false);
+#endif
+#else
+    NoOutput writer;
+#endif
 
     for (uint32_t b = 0; b < batch; ++b) {
         uint32_t out_tensor_current_h_dim_block_tile_id = out_tensor_start_tile_id;
         for (uint32_t bh = 0; bh < num_blocks_h_dim; ++bh) {
             uint32_t out_tensor_current_w_dim_block_tile_id = out_tensor_current_h_dim_block_tile_id;
             for (uint32_t bw = 0; bw < num_blocks_w_dim; ++bw) {
+#ifndef OUT_SHARDED
+                const bool last_h = bh == last_num_blocks_h_dim - 1;
+                const bool last_w = bw == last_num_blocks_w_dim - 1;
+                const OutputBlockShape out_block = {
+                    .tile_id = out_tensor_current_w_dim_block_tile_id,
+                    .subblocks_h = last_h ? out_last_num_nonzero_subblocks_h : out_num_nonzero_subblocks_h,
+                    .subblocks_w = last_w ? out_last_num_nonzero_subblocks_w : out_num_nonzero_subblocks_w,
+                    .last_subblock_h = last_h ? out_last_subblock_h : out_subblock_h,
+                    .last_subblock_w = last_w ? out_last_subblock_w : out_subblock_w,
+                    .last_row_skip_bytes = last_w ? padded_subblock_tiles_addr_skip : 0,
+                    .skip_tiles_w = last_w ? padded_block_tiles_w_skip : 0,
+                    .skip_tiles_h = last_h ? padded_block_tiles_h_skip : 0,
+                    .write = bh < last_num_blocks_h_dim && bw < last_num_blocks_w_dim,
+                };
+#endif
                 for (uint32_t block = 0; block < num_blocks_inner_dim; ++block) {
                     // Operand 1
-                    dfb_in1.reserve_back(in1_block_num_tiles);
+                    writer.reserve_back(dfb_in1, in1_block_num_tiles);
 
-                    receiver.receive();
+                    writer.receive(receiver);
 
                     dfb_in1.push_back(in1_block_num_tiles);
                 }
@@ -134,9 +174,9 @@ void kernel_main() {
                 // Only read bias on first batch, or we have multiple output blocks
                 if ((b == 0 && bh == 0) || num_blocks_w_dim > 1) {
                     // Operand 2
-                    dfb_in3.reserve_back(in3_block_w);
+                    writer.reserve_back(dfb_in3, in3_block_w);
 
-                    receiver.receive();
+                    writer.receive(receiver);
 
                     dfb_in3.push_back(in3_block_w);
                 }
@@ -144,76 +184,13 @@ void kernel_main() {
 
 #ifndef OUT_SHARDED
                 // WRITER
-                const uint32_t num_blocks_h_dim_ =
-                    bh >= last_num_blocks_h_dim - 1 ? last_num_blocks_h_dim : num_blocks_h_dim;
-                const uint32_t num_blocks_w_dim_ =
-                    bw >= last_num_blocks_w_dim - 1 ? last_num_blocks_w_dim : num_blocks_w_dim;
-                uint32_t out_num_nonzero_subblocks_h_ = out_num_nonzero_subblocks_h;
-                uint32_t out_num_nonzero_subblocks_w_ = out_num_nonzero_subblocks_w;
-                if (bh == num_blocks_h_dim_ - 1) {
-                    out_num_nonzero_subblocks_h_ = out_last_num_nonzero_subblocks_h;
-                }
-                if (bw == num_blocks_w_dim_ - 1) {
-                    out_num_nonzero_subblocks_w_ = out_last_num_nonzero_subblocks_w;
-                }
-                uint32_t out_tensor_sbh_start_tile_id = out_tensor_current_w_dim_block_tile_id;
-                for (uint32_t sbh = 0; sbh < out_num_nonzero_subblocks_h_; ++sbh) {
-                    uint32_t out_tensor_sbw_start_tile_id = out_tensor_sbh_start_tile_id;
-                    for (uint32_t sbw = 0; sbw < out_num_nonzero_subblocks_w_; ++sbw) {
-                        uint32_t out_tensor_sb_row_start_tile_id = out_tensor_sbw_start_tile_id;
-
-                        uint32_t out_subblock_h_ = out_subblock_h;
-                        uint32_t out_subblock_w_ = out_subblock_w;
-                        uint32_t subblock_tiles_addr_skip = 0;
-                        if (bh == num_blocks_h_dim_ - 1 && sbh == out_num_nonzero_subblocks_h_ - 1) {
-                            out_subblock_h_ = out_last_subblock_h;
-                        }
-                        if (bw == num_blocks_w_dim_ - 1 && sbw == out_num_nonzero_subblocks_w_ - 1) {
-                            out_subblock_w_ = out_last_subblock_w;
-                            subblock_tiles_addr_skip = padded_subblock_tiles_addr_skip;
-                        }
-
-                        dfb_out.wait_front(out_subblock_tile_count);
-                        uint32_t out_read_offset = 0;
-
-                        for (uint32_t h = 0; h < out_subblock_h_; ++h) {
-                            uint32_t out_tensor_tile_id = out_tensor_sb_row_start_tile_id;
-                            for (uint32_t w = 0; w < out_subblock_w_; ++w) {
-                                if (bh < num_blocks_h_dim_ && bw < num_blocks_w_dim_) {
-                                    noc.async_write(
-                                        dfb_out,
-                                        s,
-                                        output_single_tile_size_bytes,
-                                        {.offset_bytes = out_read_offset},
-                                        {.page_id = out_tensor_tile_id});
-                                }
-
-                                out_read_offset += output_single_tile_size_bytes;
-
-                                out_tensor_tile_id += out_tensor_stride_w;
-                            }
-                            // Skip padded tiles in subblock along row
-                            out_read_offset += subblock_tiles_addr_skip;
-                            out_tensor_sb_row_start_tile_id += out_tensor_stride_h;
-                        }
-
-                        noc.async_write_barrier();
-
-                        dfb_out.pop_front(out_subblock_tile_count);
-                        out_tensor_sbw_start_tile_id += out_tensor_next_subblock_stride_w;
-                    }
-                    // Pop fully padded subblocks along the row
-                    if (bw == num_blocks_w_dim_ - 1) {
-                        dfb_out.wait_front(static_cast<uint16_t>(padded_block_tiles_w_skip));
-                        dfb_out.pop_front(static_cast<uint16_t>(padded_block_tiles_w_skip));
-                    }
-                    out_tensor_sbh_start_tile_id += out_tensor_next_subblock_stride_h;
-                }
-                // Pop row(s) of fully padded subblocks
-                if (bh == num_blocks_h_dim_ - 1) {
-                    dfb_out.wait_front(static_cast<uint16_t>(padded_block_tiles_h_skip));
-                    dfb_out.pop_front(static_cast<uint16_t>(padded_block_tiles_h_skip));
-                }
+                // The output of the block before leaves while the inputs of this one arrive.
+                writer.finish();
+                writer.begin(out_block);
+#ifndef OUTPUT_HAS_OWN_BUFFER
+                // The partial sums of the next block would go into the same buffer.
+                writer.finish();
+#endif
 #endif
                 out_tensor_current_w_dim_block_tile_id += out_tensor_next_w_dim_block_stride;
             }
@@ -222,6 +199,7 @@ void kernel_main() {
         out_tensor_start_tile_id += MtNt;
 
 #ifdef FUSE_OP_REDUCE_SCATTER
+        writer.barrier();
         // Signal reduce_scatter to go
         op_signaler.synchronize_workers_and_signal_op(0);
 #endif
@@ -237,4 +215,5 @@ void kernel_main() {
     // Pop the same number of tiles that were waited for.
     dfb_out.pop_front(out_num_tiles);
 #endif
+    writer.barrier();
 }

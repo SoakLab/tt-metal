@@ -67,7 +67,9 @@ void kernel_main() {
     const Noc noc;
     // in1 block staging (this kernel fills it, compute drains it) and the output block
     // (compute fills it, this kernel drains it to the output tensor).
+#ifndef IN1_READ_BY_IN0_KERNEL
     DataflowBuffer dfb_in1(dfb::in1);
+#endif
     DataflowBuffer dfb_out(dfb::out);
 
 #ifdef FUSE_BIAS
@@ -94,11 +96,11 @@ void kernel_main() {
     dfb_in3.push_back(bias_block_ntiles);
 #endif
 
-#ifdef IN1_SHARDED
+#if defined IN1_SHARDED
     const uint32_t in1_num_tiles = batch * num_blocks * in1_block_h * in1_block_w;
     dfb_in1.reserve_back(in1_num_tiles);
     dfb_in1.push_back(in1_num_tiles);
-#else
+#elif not defined IN1_READ_BY_IN0_KERNEL
     const uint32_t in1_single_tile_size_bytes = dfb_in1.get_tile_size();
     // Tiles whose size is not a multiple of the DRAM alignment are padded to it in DRAM and the in1
     // buffer's entries are sized to match (see the program factory), so tiles are laid out in L1 at
@@ -124,7 +126,7 @@ void kernel_main() {
 #endif
     for (uint32_t b = 0; b < batch; ++b) {
         const bool last_m_block_of_batch = m_block + 1 == m_blocks_per_batch;
-#ifndef IN1_SHARDED
+#if not defined IN1_SHARDED and not defined IN1_READ_BY_IN0_KERNEL
         uint32_t in1_tensor_current_block_start_tile_id = in1_tensor_start_tile_id;
         for (uint32_t block = 0; block < num_blocks; ++block) {
             dfb_in1.reserve_back(in1_block_num_tiles);
@@ -193,7 +195,9 @@ void kernel_main() {
                     out_tensor_sb_row_start_tile_id += out_tensor_stride_h;
                 }
 
-                noc.async_write_barrier();
+                // Departed is enough here: it means the buffer has been read out, so its space may be filled again.
+                // The barrier at the end waits for the writes to land.
+                noc.async_writes_flushed();
                 dfb_out.pop_front(out_subblock_tile_count);
                 out_tensor_sbw_start_tile_id += out_tensor_next_subblock_stride_w;
             }
@@ -205,6 +209,7 @@ void kernel_main() {
 #endif  // OUT_SHARDED
         m_block = last_m_block_of_batch ? 0 : m_block + 1;
     }
+    noc.async_write_barrier();
 #endif  // not defined IN1_SHARDED or not defined OUT_SHARDED
 
 #ifdef OUT_SHARDED
