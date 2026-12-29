@@ -298,10 +298,11 @@ def test_preallocated_l1_output_is_not_counted_twice(device, model_on):
 
 @pytest.mark.parametrize("a_shape, b_shape, dtype_b, a_mem, out_mem, bias, transpose_b", CASES[:3])
 def test_flag_off_is_the_default(device, a_shape, b_shape, dtype_b, a_mem, out_mem, bias, transpose_b):
-    """Flag off (the default): the model is never consulted and matmul's results are bit-identical run to run."""
+    """Both flags off: nothing is consulted and matmul's results are bit-identical run to run."""
     assert not ttnn.CONFIG.matmul_model_config, "ttnn.CONFIG.matmul_model_config should be off by default"
     before = last_pick()
-    _, first = run_matmul(device, a_shape, b_shape, dtype_b, a_mem, out_mem, bias, transpose_b)
-    _, second = run_matmul(device, a_shape, b_shape, dtype_b, a_mem, out_mem, bias, transpose_b)
+    with ttnn.manage_config("matmul_equation_config", False):
+        _, first = run_matmul(device, a_shape, b_shape, dtype_b, a_mem, out_mem, bias, transpose_b)
+        _, second = run_matmul(device, a_shape, b_shape, dtype_b, a_mem, out_mem, bias, transpose_b)
     assert last_pick() == before, f"the model was consulted: {last_pick()}"
     assert torch.equal(first, second), "flag-off matmul is not deterministic run to run"

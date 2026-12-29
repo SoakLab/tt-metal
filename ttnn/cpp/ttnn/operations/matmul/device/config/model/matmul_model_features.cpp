@@ -339,7 +339,17 @@ void read_route(LinkGrid& L, const DeviceParams& d, int noc, Xy reader, int src)
 
 // Link loads per byte of one in0 / in1 block (transposed 2D multicast routed as transposed)
 ModelCache::Lanes unit_loads(
-    const DeviceParams& d, Family fam, bool transposed, int R, int C, int P, int gx, int gy, int src_a, int src_b) {
+    const DeviceParams& d,
+    Family fam,
+    bool transposed,
+    int R,
+    int C,
+    int P,
+    int gx,
+    int gy,
+    int src_a,
+    int src_b,
+    bool one_reader) {
     LinkGrid U0(d), U1(d);
     auto ph = [&](int i, int j) { return phys(d, i, j); };
     if (fam == Family::k2D && !transposed) {  // in0: left column reads + mcasts along its row (NOC1); in1: top row
@@ -387,11 +397,11 @@ ModelCache::Lanes unit_loads(
         for (int k = 0; k < P; ++k) {
             read_route(own, d, no, ph(k % gx, k / gx), so);
         }
-    } else {  // Reuse: every core reads both (in0 on NOC0, in1 on NOC1)
+    } else {  // Reuse: every core reads both (in0 on NOC0, in1 on NOC1, or both on NOC0 when in1 is the larger one)
         for (int k = 0; k < P; ++k) {
             Xy c = ph(k % gx, k / gx);
             read_route(U0, d, 0, c, src_a);
-            read_route(U1, d, 1, c, src_b);
+            read_route(U1, d, one_reader ? 0 : 1, c, src_b);
         }
     }
     ModelCache::Lanes lanes;
@@ -411,23 +421,26 @@ double link_bytes(const DeviceParams& d, const Geometry& g, const MatmulCandidat
     const int C = g.fam == Family::k2D ? static_cast<int>(g.C2) : 0;
     const int P = static_cast<int>(g.cores);
     const int gx = static_cast<int>(c.grid_x), gy = static_cast<int>(c.grid_y);
-    // key: family (2 bits) | transposed | src_a, src_b (2 bits each) | gx, gy (6 bits) | R, C (8 bits) | P (12 bits)
+    const double b0 = g.obh * g.kb * g.tb_a;
+    const double b1 = g.kb * g.obw * g.tb_b;
+    const bool one_reader =
+        d.reuse_one_reader && g.fam == Family::kReuse && g.src_a != 2 && g.src_b != 2 && 10 * b1 > 11 * b0;
+    // key: family (2 bits) | transposed | src_a, src_b (2 bits each) | gx, gy (6 bits) | R, C (8 bits) | P (12 bits) |
+    // one_reader
     const bool keyable = R < 256 && C < 256 && P < 4096 && gx < 64 && gy < 64 && R >= 0 && C >= 0 && P >= 0;
     const std::uint64_t key = (static_cast<std::uint64_t>(g.fam) << 0) | (std::uint64_t(transposed) << 2) |
                               (std::uint64_t(g.src_a) << 3) | (std::uint64_t(g.src_b) << 5) | (std::uint64_t(gx) << 7) |
                               (std::uint64_t(gy) << 13) | (std::uint64_t(R) << 19) | (std::uint64_t(C) << 27) |
-                              (std::uint64_t(P) << 35);
+                              (std::uint64_t(P) << 35) | (std::uint64_t(one_reader) << 47);
     const ModelCache::Lanes* lanes = (cache && keyable) ? cache->find_link(key) : nullptr;
     ModelCache::Lanes local;
     if (lanes == nullptr) {
-        local = unit_loads(d, g.fam, transposed, R, C, P, gx, gy, g.src_a, g.src_b);
+        local = unit_loads(d, g.fam, transposed, R, C, P, gx, gy, g.src_a, g.src_b, one_reader);
         lanes = (cache && keyable) ? &cache->insert_link(key, std::move(local)) : &local;
     }
     if (lanes->empty()) {
         return 0.0;
     }
-    const double b0 = g.obh * g.kb * g.tb_a;
-    const double b1 = g.kb * g.obw * g.tb_b;
     double best = -kInf;
     for (const auto& [u0, u1] : *lanes) {
         const double v = b0 * u0 + b1 * u1;
@@ -559,7 +572,7 @@ Prediction predict(const DeviceParams& d, const Geometry& g) {
     const double tiles = obh * obw;
     const double reload = g.reloads * (nsb * p.rl_init + (g.tb_p >= 4096 ? tiles * p.u2d : 0.0));
     const double stage = nan_max(math, pack) + 0.0;
-    double comp = nsb * (stage + fixed) + reload / nan_max(nK, 1.0);
+    double comp = nsb * (stage + fixed + p.subblock) + reload / nan_max(nK, 1.0);
     double epi = g.bias ? tiles * g.tb_o / p.pack_Bpc : 0.0;
     epi = epi + (g.sfpu ? tiles * p.sfpu_tile : 0.0);
 

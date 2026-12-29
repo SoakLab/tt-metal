@@ -40,7 +40,8 @@ constexpr double kReuseBlockCycles = 32000;
 constexpr double kReuseWriteBytesPerCycle = 3;
 constexpr double kReuseSwitchMargin = 1.25;
 constexpr double kOneDCoreAdvantage = 1.5;
-constexpr std::uint32_t kBlocksPerK = 3;  // EnumeratingSource::blocks_per_k
+constexpr std::uint32_t kBlocksPerK = 3;     // EnumeratingSource::blocks_per_k
+constexpr double kMaxPerCorePadding = 1.07;  // padded_layouts
 
 bool is_block_float(DataType t) { return t == DataType::kBfloat8B || t == DataType::kBfloat4B; }
 
@@ -772,6 +773,39 @@ std::optional<Layout> looped_over_batch(const MatmulDesc& p, const HardwareDesc&
     return looped;
 }
 
+// The 2D layout with per-core sizes a little above the smallest that cover the output. The output blocks must divide
+// the per-core size, and the smallest size often doesn't divide well: 512 tiles over 11 columns are 47 per core, a
+// prime, which leaves blocks 1 or 47 wide. 48 per core costs 2% more products and allows blocks 8 wide (16384x16384
+// BFLOAT8_B LoFi on 110 cores: 535 instead of 391 TFLOPS).
+std::vector<Layout> padded_layouts(const MatmulDesc& p, const Layout& layout) {
+    std::vector<Layout> result;
+    if (layout.family != Family::k2D) {
+        return result;
+    }
+    auto sizes = [](std::uint32_t exact, std::uint32_t limit) {
+        std::vector<std::uint32_t> out{exact};
+        for (std::uint32_t multiple : {4u, 8u}) {
+            const std::uint32_t size = tt::round_up(exact, multiple);
+            if (size <= limit && size <= exact * kMaxPerCorePadding && size != out.back()) {
+                out.push_back(size);
+            }
+        }
+        return out;
+    };
+    const Split& s = layout.split;
+    for (std::uint32_t m : sizes(s.per_core_M, output_rows(p, s.fuse_batch))) {
+        for (std::uint32_t n : sizes(s.per_core_N, p.Nt)) {
+            if (m != s.per_core_M || n != s.per_core_N) {
+                Layout padded = layout;
+                padded.split.per_core_M = m;
+                padded.split.per_core_N = n;
+                result.push_back(padded);
+            }
+        }
+    }
+    return result;
+}
+
 // The fields of the program config a candidate becomes (EnumeratingSource deduplicates on its text)
 auto config_key(const Candidate& c) {
     const Blocking& b = c.blocking;
@@ -862,6 +896,15 @@ std::vector<Candidate> enumerate_candidates(const MatmulDesc& p, const HardwareD
         if (auto looped = looped_over_batch(p, hw, layout);
             looped && std::find(layouts.begin(), layouts.end(), *looped) == layouts.end()) {
             layouts.push_back(*looped);
+        }
+    }
+    if (p.padded_layouts) {
+        for (std::size_t i = 0, exact = layouts.size(); i < exact; ++i) {
+            for (const auto& padded : padded_layouts(p, layouts[i])) {
+                if (std::find(layouts.begin(), layouts.end(), padded) == layouts.end()) {
+                    layouts.push_back(padded);
+                }
+            }
         }
     }
     for (const auto& layout : layouts) {

@@ -5,14 +5,17 @@
 #include "ttnn/operations/matmul/device/config/model/matmul_model_hook.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <chrono>
 #include <exception>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <variant>
 
 #include <fmt/format.h>
@@ -45,7 +48,9 @@ constexpr std::uint32_t kL1HeadroomBytes = 16 * 1024;
 // scored (MultiCore, or a layout the model doesn't cover), no margin applies.
 constexpr double kMinPredictedGain = 1.02;
 
+// What the last call chose: a pick, put into words only when something asks, or a text
 thread_local std::string last;
+thread_local std::shared_ptr<const Pick> last_shared;
 
 // ---- the model at matmul_model_path, loaded on the first eligible matmul and again when the path or file changes ----
 
@@ -62,6 +67,12 @@ std::optional<std::filesystem::file_time_type> modification_time(const std::file
     std::error_code error;
     const auto time = std::filesystem::last_write_time(path, error);
     return error ? std::nullopt : std::optional(time);
+}
+
+// The picks of the equation alone (ttnn.CONFIG.matmul_equation_config), which needs no file
+std::shared_ptr<LoadedModel> equation() {
+    static ttsl::Indestructible<std::shared_ptr<LoadedModel>> picks{std::make_shared<LoadedModel>()};
+    return picks.get();
 }
 
 // The model at `path`: loaded once per path, and after a failed load again once the file appears or changes (a failure
@@ -297,34 +308,47 @@ std::optional<Call> describe(
     call.hw = HardwareDesc::blackhole(grid.x, grid.y, 0);
     call.hw.dram_alignment = tt::tt_metal::experimental::get_device_properties(*device).dram_alignment();
 
-    // The pick cache key: an exact binary encoding of everything the pick depends on (the encoding the program
-    // cache uses). Built on every call, so it must stay cheap: no text formatting.
-    const bool has_bias = bias.has_value();
-    call.key = ttsl::hash::canonical_key(
-        a.logical_shape(),
-        a.padded_shape(),
-        b.logical_shape(),
-        b.padded_shape(),
-        a.dtype(),
-        b.dtype(),
-        *attr.output_dtype,
-        a.memory_config(),
-        b.memory_config(),
-        attr.output_mem_config,
-        attr.transpose_a,
-        attr.transpose_b,
-        has_bias ? std::optional(bias->padded_shape()) : std::nullopt,
-        has_bias ? std::optional(bias->dtype()) : std::nullopt,
-        has_bias ? std::optional(bias->memory_config()) : std::nullopt,
+    // The pick cache key: everything the pick depends on, as plain numbers. Built on every call, so it must stay cheap
+    // (an encoding by reflection of the shapes and memory configs took 0.7 us of a small matmul's 15). Inputs and
+    // output are interleaved here; a bias may be anything.
+    std::array<std::uint32_t, 80> words;
+    std::size_t used = 0;
+    const auto add = [&](auto... values) { ((words[used++] = static_cast<std::uint32_t>(values)), ...); };
+    const auto add_tensor = [&](const Tensor& t) {
+        const auto& logical = t.logical_shape();
+        const auto& padded = t.padded_shape();
+        add(logical.rank(),
+            padded.rank(),
+            t.dtype(),
+            t.memory_config().memory_layout(),
+            t.memory_config().buffer_type());
+        for (const std::uint32_t dim : logical.view()) {
+            add(dim);
+        }
+        for (const std::uint32_t dim : padded.view()) {
+            add(dim);
+        }
+    };
+    constexpr std::size_t kMaxDims = 15;  // logical and padded of one input, so that both fit
+    if (a.logical_shape().rank() + a.padded_shape().rank() > 2 * kMaxDims ||
+        b.logical_shape().rank() + b.padded_shape().rank() > 2 * kMaxDims) {
+        why = "too many dimensions";
+        return std::nullopt;
+    }
+    add(*attr.output_dtype,
+        attr.output_mem_config.memory_layout(),
+        attr.output_mem_config.buffer_type(),
+        attr.transpose_a | (attr.transpose_b << 1) | (approx << 2) | (fp32_acc << 3) | (l1_acc << 4) |
+            (full_sync << 5) | (attr.bcast_batch.value_or(false) << 6),
         fidelity,
-        approx,
-        fp32_acc,
-        l1_acc,
-        full_sync,
-        attr.bcast_batch.value_or(false),
-        device->arch(),
         grid.x,
         grid.y);
+    add_tensor(a);
+    add_tensor(b);
+    call.key.assign(reinterpret_cast<const char*>(words.data()), used * sizeof(words[0]));
+    if (bias.has_value()) {
+        call.key += ttsl::hash::canonical_key(bias->padded_shape(), bias->dtype(), bias->memory_config());
+    }
     return call;
 }
 
@@ -388,6 +412,14 @@ std::optional<std::uint32_t> max_k_blocks(const MatmulDesc& p, const MatmulProgr
     }
     const auto in0_block_w = default_in0_block_w(defaults, p.Kt);
     return in0_block_w ? k_blocks(p, *in0_block_w) : 0;
+}
+
+// The widest K block a pick may use without 32-bit DST: the default config's. DST sums a whole K block in 16 bits there
+// and rounds every addition the same way, so the error grows with the block. 512x512x512 HiFi4 with a bfloat16 output:
+// 8e-3 with the default config's block, 1.5e-2 at 16 tiles. 32x4096x1024 HiFi2 with a bfloat8_b output: 1.7e-2 and 3.1e-2
+// (8.2e-3 for any block with 32-bit DST).
+std::uint32_t widest_in0_block_16bit_dst(const MatmulDesc& p, const MatmulProgramConfig& defaults) {
+    return default_in0_block_w(defaults, p.Kt).value_or(0);
 }
 
 // Whether two candidates are the same program config (Reuse has no output blocks and no batch fusing)
@@ -486,8 +518,11 @@ std::optional<MatmulProgramConfig> choose(
     const Tensor& b,
     const std::optional<const Tensor>& bias,
     const std::optional<Tensor>& output,
-    const ttnn::prim::MatmulParams& attributes) {
+    const ttnn::prim::MatmulParams& attributes,
+    bool learned,
+    bool fuses_activation) {
     const auto start = std::chrono::steady_clock::now();
+    last_shared.reset();
     std::string why;
     auto call = describe(a, b, bias, attributes, why);
     if (!call) {
@@ -496,14 +531,18 @@ std::optional<MatmulProgramConfig> choose(
     }
     // Held for the whole call, so a reload for another thread's call doesn't unload the model in use. Like the rest of
     // ttnn.CONFIG, matmul_model_path is unsynchronized: it must not be set while another thread runs a matmul.
-    const auto loaded = loaded_model(ttnn::CONFIG.get<"matmul_model_path">());
+    const auto loaded = learned ? loaded_model(ttnn::CONFIG.get<"matmul_model_path">()) : equation();
     const ConfigModel* m = loaded->model.get();
-    if (m == nullptr) {
+    if (learned && m == nullptr) {
         last = "default: model not loaded";
         return std::nullopt;
     }
     // Picks are kept per model, so the call signature alone identifies a pick
     PickCache& picks = loaded->picks;
+    if (fuses_activation) {
+        call->key += 'f';
+    }
+    call->desc.padded_layouts = !learned;
     const std::string& key = call->key;
     // A preallocated output is already outside the free L1 the budget starts from
     const std::uint32_t max_l1_space = utilities::get_max_l1_space(a);
@@ -511,16 +550,17 @@ std::optional<MatmulProgramConfig> choose(
         l1_cb_budget(a, call->desc, call->desc.out_place.in_l1 && !output.has_value(), max_l1_space);
     call->hw.l1_cb_budget = budget;
 
-    auto use = [&](const Pick& pick) -> std::optional<MatmulProgramConfig> {
+    auto use = [&](const std::shared_ptr<const Pick>& shared) -> std::optional<MatmulProgramConfig> {
+        const Pick& pick = *shared;
         if (!pick.candidate) {
-            last = "default: " + pick.description;
+            last_shared = shared;
             return std::nullopt;
         }
         if (pick.cb_bytes > budget) {
             last = fmt::format("default: cached pick needs {} B of L1, {} B free now", pick.cb_bytes, budget);
             return std::nullopt;
         }
-        last = "model: " + pick.description;
+        last_shared = shared;
         return to_program_config(*pick.candidate);
     };
     const auto cached = picks.find(key);
@@ -537,13 +577,14 @@ std::optional<MatmulProgramConfig> choose(
                 return std::nullopt;
             }
         }
-        return use(*cached);
+        return use(cached);
     }
 
     auto candidates = enumerate_candidates_with_narrower_grid(call->desc, call->hw);
     std::string none_left = "no candidate fits L1";
-    if (bias.has_value()) {
-        // The reuse factory doesn't fuse a row bias (matmul post-processes it for an explicit Reuse config)
+    if (bias.has_value() || fuses_activation) {
+        // The reuse factory fuses neither a row bias (matmul post-processes it for an explicit Reuse config) nor an
+        // activation
         std::erase_if(candidates, [](const Candidate& c) { return c.family == Family::kReuse; });
     }
     // Keep only the candidates within the precision bound (max_k_blocks), and score the default config with them
@@ -558,8 +599,12 @@ std::optional<MatmulProgramConfig> choose(
                             ? fmt::format("no candidate fits L1 with at most the default config's {} K blocks", *limit)
                             : "block-float output and the default config has no K blocking to compare with";
         }
+        if (!learned && !call->desc.fp32_dest_acc) {
+            const std::uint32_t widest = widest_in0_block_16bit_dst(call->desc, defaults);
+            std::erase_if(candidates, [&](const Candidate& c) { return c.blocking.in0_block_w > widest; });
+        }
         const auto own = default_candidate(defaults, call->desc, call->hw);
-        if (own && !candidates.empty()) {
+        if (own && !candidates.empty() && !(fuses_activation && own->family == Family::kReuse)) {
             // The default config is often one of the candidates already: compare with that one rather than a copy,
             // which would rank after it on equal predictions
             const auto same = std::find_if(
@@ -570,7 +615,18 @@ std::optional<MatmulProgramConfig> choose(
             }
         }
     }
-    const std::vector<double> predicted = m->predict_ns(call->problem, candidates, call->arch);
+    std::vector<double> predicted;
+    if (learned) {
+        predicted = m->predict_ns(call->problem, candidates, call->arch);
+    } else {
+        ModelCache cache;
+        for (const Candidate& c : candidates) {
+            const auto input =
+                compute_model_input(call->problem, to_model_candidate(c), equation_params(call->arch), &cache);
+            predicted.push_back(
+                input.status == ScoreStatus::kOk ? input.base_ns : std::numeric_limits<double>::quiet_NaN());
+        }
+    }
     // A default config the model can't score is not compared with: no margin applies
     if (default_index && !std::isfinite(predicted[*default_index])) {
         default_index.reset();
@@ -644,7 +700,7 @@ std::optional<MatmulProgramConfig> choose(
     pick.description += fmt::format(
         " (selected in {} us)",
         std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
-    return use(cached ? picks.replace(key, pick) : picks.insert(key, pick));
+    return use(cached ? picks.replace(key, std::move(pick)) : picks.insert(key, std::move(pick)));
 }
 
 }  // namespace
@@ -699,12 +755,15 @@ std::optional<MatmulProgramConfig> model_program_config(
     const Tensor& input_tensor_b,
     const std::optional<const Tensor>& bias,
     const std::optional<Tensor>& optional_output_tensor,
-    const ttnn::prim::MatmulParams& attributes) {
-    if (!ttnn::CONFIG.get<"matmul_model_config">()) {
+    const ttnn::prim::MatmulParams& attributes,
+    bool fuses_activation) {
+    const bool learned = ttnn::CONFIG.get<"matmul_model_config">();
+    if (!learned && !ttnn::CONFIG.get<"matmul_equation_config">()) {
         return std::nullopt;
     }
     try {
-        return choose(input_tensor_a, input_tensor_b, bias, optional_output_tensor, attributes);
+        return choose(
+            input_tensor_a, input_tensor_b, bias, optional_output_tensor, attributes, learned, fuses_activation);
     } catch (const std::exception& e) {
         last = std::string("default: selector error: ") + e.what();
     } catch (...) {
@@ -714,6 +773,8 @@ std::optional<MatmulProgramConfig> model_program_config(
     return std::nullopt;
 }
 
-std::string last_pick() { return last; }
+std::string last_pick() {
+    return last_shared ? (last_shared->candidate ? "model: " : "default: ") + last_shared->description : last;
+}
 
 }  // namespace ttnn::operations::matmul::model

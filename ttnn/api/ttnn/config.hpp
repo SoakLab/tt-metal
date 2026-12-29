@@ -81,6 +81,9 @@ struct Config {
         // handle keeps the legacy default.
         bool matmul_model_config = false;
         std::filesystem::path matmul_model_path;
+        // Without the learned model: rank the same candidates by the equation it starts from, with constants fitted to
+        // measured times on a p150a. Blackhole only, needs no file.
+        bool matmul_equation_config = true;
     };
 
 private:

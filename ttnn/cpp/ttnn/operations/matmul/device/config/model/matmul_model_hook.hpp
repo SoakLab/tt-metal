@@ -17,13 +17,17 @@ namespace ttnn::operations::matmul::model {
 // The program config the matmul config model picks for this matmul, or nullopt to keep the default selection.
 // Called once per matmul by ttnn.matmul / ttnn.linear / ttnn.addmm (bound_matmul) with the inputs and normalized
 // attributes (create_matmul_attributes) they pass to the device op, and only when no program config was given.
-// Returns nullopt, without loading anything, when ttnn.CONFIG.matmul_model_config is off. Never throws.
+// ttnn.CONFIG.matmul_model_config: the learned model ranks the configs. Otherwise ttnn.CONFIG.matmul_equation_config:
+// the equation alone does, with constants fitted to a p150a (equation_params); it needs no file.
+// `fuses_activation`: an activation is to be added to the config, so only those are chosen from that can hold one.
+// Returns nullopt, without loading anything, when both are off. Never throws.
 std::optional<MatmulProgramConfig> model_program_config(
     const Tensor& input_tensor_a,
     const Tensor& input_tensor_b,
     const std::optional<const Tensor>& bias,
     const std::optional<Tensor>& optional_output_tensor,
-    const ttnn::prim::MatmulParams& attributes);
+    const ttnn::prim::MatmulParams& attributes,
+    bool fuses_activation = false);
 
 // The program config a candidate runs as.
 MatmulProgramConfig to_program_config(const Candidate& c);

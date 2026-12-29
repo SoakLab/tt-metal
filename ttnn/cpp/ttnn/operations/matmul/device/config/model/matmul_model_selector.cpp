@@ -108,23 +108,22 @@ std::vector<std::size_t> rank_by_prediction(std::span<const double> predicted_ns
     return order;
 }
 
-std::optional<Pick> PickCache::find(const std::string& key) const {
+std::shared_ptr<const Pick> PickCache::find(const std::string& key) const {
     std::lock_guard lock(mutex_);
     const auto it = picks_.find(key);
-    if (it == picks_.end()) {
-        return std::nullopt;
-    }
-    return it->second;
+    return it == picks_.end() ? nullptr : it->second;
 }
 
-Pick PickCache::insert(const std::string& key, const Pick& pick) {
+std::shared_ptr<const Pick> PickCache::insert(const std::string& key, Pick pick) {
+    auto shared = std::make_shared<const Pick>(std::move(pick));
     std::lock_guard lock(mutex_);
-    return picks_.try_emplace(key, pick).first->second;
+    return picks_.try_emplace(key, std::move(shared)).first->second;
 }
 
-Pick PickCache::replace(const std::string& key, const Pick& pick) {
+std::shared_ptr<const Pick> PickCache::replace(const std::string& key, Pick pick) {
+    auto shared = std::make_shared<const Pick>(std::move(pick));
     std::lock_guard lock(mutex_);
-    return picks_.insert_or_assign(key, pick).first->second;
+    return picks_.insert_or_assign(key, std::move(shared)).first->second;
 }
 
 std::size_t PickCache::size() const {

@@ -146,6 +146,48 @@ constexpr DeviceParams make_blackhole_galaxy() {
 
 constexpr DeviceParams kBlackholeGalaxy = make_blackhole_galaxy();
 
+// Blackhole with no Tensix column harvested, as p150 boards are with firmware before 19.5: 13 columns are workers, the
+// 14th goes to dispatch. The constants are those of p150.
+constexpr DeviceParams make_blackhole_whole() {
+    DeviceParams d = kBlackholeP150;
+    d.name = "blackhole_whole";
+    d.worker_grid_x = 13;
+    d.worker_cols = {1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15};
+    return d;
+}
+
+constexpr DeviceParams kBlackholeWhole = make_blackhole_whole();
+
+// Fitted to 400 measured configs of 47 shapes on a p150a (110 worker cores, firmware 19.18): on shapes left out of the
+// fit, the pick takes 1.02x the time of the fastest measured config on average.
+constexpr DeviceParams with_measured_constants(DeviceParams d) {
+    d.c.dram_eff = 0.8549;
+    d.c.noc_eff = 0.6417;
+    d.c.lat_dram = 522.1;
+    d.c.link_eff = 1.0;
+    d.c.bank_frac = 0.3959;
+    d.c.rl_init = 149.0;
+    d.c.u2d = 90.51;
+    d.c.ack_rx = 8.442;
+    d.c.pack_Bpc = 40.46;
+    d.c.call = 3.164;
+    d.c.lat_write = 211.5;
+    d.c.issue = 43.22;
+    d.c.mc_eff0 = 0.9608;
+    d.c.noc_eff_cc = 0.4466;
+    d.c.dram_w_eff = 0.9512;
+    d.c.pack_Bpc32 = 52.49;
+    d.c.wf_in0 = 0.6722;
+    d.c.wf_in1 = 0.6202;
+    d.c.subblock = 92.31;
+    d.reuse_one_reader = true;
+    return d;
+}
+
+constexpr DeviceParams kBlackholeP150Equation = with_measured_constants(kBlackholeP150);
+constexpr DeviceParams kBlackholeGalaxyEquation = with_measured_constants(kBlackholeGalaxy);
+constexpr DeviceParams kBlackholeWholeEquation = with_measured_constants(kBlackholeWhole);
+
 }  // namespace
 
 std::uint32_t fidelity_phases(Fidelity f) {
@@ -162,6 +204,16 @@ const DeviceParams& device_params(Arch arch) {
     switch (arch) {
         case Arch::kBlackholeP150: return kBlackholeP150;
         case Arch::kBlackholeGalaxy: return kBlackholeGalaxy;
+        case Arch::kBlackholeWhole: return kBlackholeWhole;
+    }
+    TT_THROW("matmul model: no device parameters for arch {}", static_cast<int>(arch));
+}
+
+const DeviceParams& equation_params(Arch arch) {
+    switch (arch) {
+        case Arch::kBlackholeP150: return kBlackholeP150Equation;
+        case Arch::kBlackholeGalaxy: return kBlackholeGalaxyEquation;
+        case Arch::kBlackholeWhole: return kBlackholeWholeEquation;
     }
     TT_THROW("matmul model: no device parameters for arch {}", static_cast<int>(arch));
 }
@@ -175,6 +227,9 @@ std::optional<Arch> blackhole_arch_for_grid(std::uint32_t grid_x, std::uint32_t 
     }
     if (grid_x <= kBlackholeGalaxy.worker_grid_x) {
         return Arch::kBlackholeGalaxy;
+    }
+    if (grid_x <= kBlackholeWhole.worker_grid_x) {
+        return Arch::kBlackholeWhole;
     }
     return std::nullopt;
 }

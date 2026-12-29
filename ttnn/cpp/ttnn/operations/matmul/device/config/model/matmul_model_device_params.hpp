@@ -22,7 +22,7 @@
 
 namespace ttnn::operations::matmul::model {
 
-enum class Arch : std::uint8_t { kBlackholeP150, kBlackholeGalaxy };
+enum class Arch : std::uint8_t { kBlackholeP150, kBlackholeGalaxy, kBlackholeWhole };
 
 enum class Fidelity : std::uint8_t { kLoFi, kHiFi2, kHiFi3, kHiFi4 };
 
@@ -62,6 +62,7 @@ struct FittedConstants {
     double wf_in1{};      // 1D in1-mcast output write rate relative to 2D
     double lat_shard{};   // cycles per K step: in0 mcast sender handoff for sharded in0
     double pad_elem{};    // cycles per element the in0 reader zero-fills in a partial K tile
+    double subblock{};    // cycles around each subblock (register handover, packer setup); 0 in the trained model's set
 };
 
 // L1 compute model: per (subblock h, w, fidelity) measured compute costs, in cycles. Points tables are indexed by
@@ -116,12 +117,21 @@ struct DeviceParams {
     double dram_GBs{};             // spec DRAM bandwidth, GB/s (1e9 bytes)
     FittedConstants c;             // fitted on this device
     L1CostTables l1;               // L1 per-core compute model tables
+    // Reuse reads both inputs on NOC0 when in1's blocks are the larger (in0_kernel_reads_in1 in
+    // matmul_multicore_reuse_optimized_program_factory.cpp). Off in the trained model's set, which was fitted before.
+    bool reuse_one_reader{};
 };
 
 // The parameter table of a device. Throws std::invalid_argument for an arch without an entry.
 const DeviceParams& device_params(Arch arch);
 
-// The Blackhole entry for a worker grid: p150 up to 11x10, Galaxy for 12 columns; std::nullopt when none covers it.
+// The same device for ranking by the equation alone, without a trained model: the constants are fitted to measured
+// times of every candidate config of a set of shapes with the kernels as they are now. The trained model needs the
+// constants it was trained with (device_params).
+const DeviceParams& equation_params(Arch arch);
+
+// The Blackhole entry for a worker grid: p150 up to 11x10, Galaxy for 12 columns, a chip with all of its 14 columns for
+// 13; std::nullopt when none covers it.
 std::optional<Arch> blackhole_arch_for_grid(std::uint32_t grid_x, std::uint32_t grid_y);
 
 }  // namespace ttnn::operations::matmul::model

@@ -37,6 +37,28 @@ set it while no other thread runs a matmul.
 `ttnn.operations.matmul.matmul_model_last_pick()` returns, for this thread's last matmul, `"model: <program config>"`
 or `"default: <reason>"` (for tests and benchmarks).
 
+## The equation alone (on by default in this fork)
+
+```python
+ttnn.CONFIG.matmul_equation_config = False  # to turn it off
+```
+
+While `matmul_model_config` is off, the same candidates are ranked by the analytic equation of
+`matmul_model_features.cpp` without the learned part. It needs no file. Everything below holds for it too, except:
+
+- **Constants.** `equation_params` instead of `device_params`: fitted to 400 measured configs of 47 shapes on a p150a
+  (110 worker cores, firmware 19.18) with the kernels of this fork. The learned model keeps the constants it was trained
+  with.
+- **Candidates.** Also 2D layouts whose per-core sizes are up to 7% above the smallest that cover the output, because
+  the smallest often divides badly into blocks (512 tiles over 11 columns are 47 per core, a prime).
+- **Precision.** Without fp32 accumulation DST sums a K block in 16 bits, and the error grows with the block. So K
+  blocks wider than the default config's are left out then, except up to 16 tiles for a bfp8_b or bfp4_b output, whose
+  own rounding is larger than that error.
+- **Activation.** relu, relu6, gelu, silu, tanh and sigmoid of `ttnn.linear` run in the matmul kernel instead of a
+  separate op, which saves writing the product and reading it back.
+
+`matmul_model_last_pick()` tells what was chosen, as with the learned model.
+
 ## When the model chooses
 
 The model chooses only when all of the following hold. Otherwise the default selection runs.
@@ -57,7 +79,7 @@ It decides once per matmul, in `bound_matmul`, on the inputs, bias and attribute
 
 - **Transposes.** The legacy manual-transpose decision has already been taken.
 - **Bias.** Fused or post-processed exactly as with the flag off.
-- **Activation.** It runs as the separate op it is without a core grid.
+- **Activation.** With the learned model it runs as the separate op it is without a core grid.
 - **Compute kernel config.** It is the one resolved with no program config. The math fidelity stays at the default
   path's HiFi2 rather than the LoFi an explicit program config would get.
 
@@ -146,5 +168,7 @@ The tests that need the model blob are skipped when there is none (a build confi
   the selector's estimate (`circular_buffer_bytes`), so a factory change the selector doesn't follow fails here.
 - **`tests/ttnn/unit_tests/operations/matmul/test_matmul_model_config.py`.** This needs a Blackhole device; it uses
   the fetched model (or `TT_MATMUL_MODEL_BLOB`).
+- **`tests/ttnn/unit_tests/operations/matmul/test_matmul_equation_config.py`.** The equation alone; needs a Blackhole
+  device and no file.
 - **`tests/ttnn/unit_tests/operations/matmul/test_matmul_model_download.py`.** The download into ttnn's cache,
   against a fake registry: no device, no network.

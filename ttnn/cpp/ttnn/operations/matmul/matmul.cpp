@@ -482,6 +482,33 @@ static std::optional<ttnn::Tensor> rebuilt_on_default_tile_grid(
         tensor, tensor.logical_shape(), std::nullopt, std::nullopt, ttnn::TileReshapeMapMode::CACHE, sub_core_grid);
 }
 
+// Activations the matmul kernel applies to the sums in DST, before they are packed.
+static bool can_fuse_activation(const unary::UnaryWithParam& activation) {
+    switch (activation.type()) {
+        case unary::UnaryOpType::RELU:
+        case unary::UnaryOpType::RELU6:
+        case unary::UnaryOpType::GELU:
+        case unary::UnaryOpType::GELU_TANH:
+        case unary::UnaryOpType::SILU:
+        case unary::UnaryOpType::TANH:
+        case unary::UnaryOpType::SIGMOID: return true;
+        default: return false;
+    }
+}
+
+// Adds the activation to a config that multicasts; the others have no place for one.
+static bool fuse_activation(MatmulProgramConfig& program_config, const unary::UnaryWithParam& activation) {
+    return std::visit(
+        [&](auto& config) {
+            if constexpr (requires { config.fused_activation = activation; }) {
+                config.fused_activation = activation;
+                return true;
+            }
+            return false;
+        },
+        program_config);
+}
+
 static ttnn::Tensor bound_matmul(
     const ttnn::Tensor& input_tensor_a,
     const ttnn::Tensor& input_tensor_b,
@@ -651,10 +678,15 @@ static ttnn::Tensor bound_matmul(
             program_config);
         parameters.program_config = program_config;
     }
+    // The only trailing activation, if it could as well run in the kernel (chosen below, with the program config)
+    std::optional<unary::UnaryWithParam> fusible_activation;
     if (parameters.user_fused_activation.has_value() &&
         (!parameters.user_core_coord.has_value() || post_process_bias)) {
-        trailing_activations.push_back(
-            utilities::with_fused_activation_defaults(parameters.user_fused_activation.value()));
+        const auto activation = utilities::with_fused_activation_defaults(parameters.user_fused_activation.value());
+        if (!post_process_bias && can_fuse_activation(activation)) {
+            fusible_activation = activation;
+        }
+        trailing_activations.push_back(activation);
         parameters.user_fused_activation = std::nullopt;
     }
 
@@ -670,17 +702,43 @@ static ttnn::Tensor bound_matmul(
     auto attributes = ttnn::prim::create_matmul_attributes(
         input_tensor_a_adjusted, input_tensor_b_adjusted, parameters, {matmul_output_tensor});
 
-    // Opt-in (ttnn.CONFIG.matmul_model_config): the matmul config model chooses the program config, once per matmul,
-    // for the inputs, bias and attributes the device op gets. The compute kernel config stays the one resolved above
-    // without a program config; nullopt keeps the default selection (prim::matmul's get_program_config). With the
-    // flag off nothing but the flag is read.
-    if (ttnn::CONFIG.get<"matmul_model_config">() && !attributes.program_config.has_value()) {
+    // The matmul config model (opt-in, ttnn.CONFIG.matmul_model_config) or its equation alone (on by default,
+    // ttnn.CONFIG.matmul_equation_config) chooses the program config, once per matmul, for the inputs, bias and
+    // attributes the device op gets. The compute kernel config stays the one resolved above without a program config;
+    // nullopt keeps the default selection (prim::matmul's get_program_config). With both flags off nothing but the
+    // flags is read.
+    const bool learned_config = ttnn::CONFIG.get<"matmul_model_config">();
+    const bool equation_config = !learned_config && ttnn::CONFIG.get<"matmul_equation_config">();
+    if ((learned_config || equation_config) && !attributes.program_config.has_value()) {
+        // Fuse the activation where ttnn is free to choose the config: the kernel applies it to the sums in DST, which
+        // saves writing the product, reading it back and writing it again.
+        const bool fuses_activation = equation_config && fusible_activation.has_value() && !attributes.untilize_out &&
+                                      input_tensor_b.logical_shape().rank() > 1 &&
+                                      input_tensor_a_adjusted.device()->arch() == tt::ARCH::BLACKHOLE &&
+                                      !input_tensor_a_adjusted.is_sharded() && !input_tensor_b_adjusted.is_sharded() &&
+                                      !attributes.output_mem_config.is_sharded() && !attributes.global_cb.has_value() &&
+                                      !attributes.sub_device_id.has_value();
         attributes.program_config = model::model_program_config(
             input_tensor_a_adjusted,
             input_tensor_b_adjusted,
             post_process_bias ? std::nullopt : bias,
             matmul_output_tensor,
-            attributes);
+            attributes,
+            fuses_activation);
+        if (fuses_activation) {
+            MatmulProgramConfig config = attributes.program_config.has_value() ? attributes.program_config.value()
+                                                                               : get_program_config(
+                                                                                     input_tensor_a_adjusted,
+                                                                                     input_tensor_b_adjusted,
+                                                                                     attributes.transpose_a,
+                                                                                     attributes.transpose_b,
+                                                                                     bias_single_tile_size,
+                                                                                     attributes);
+            if (fuse_activation(config, *fusible_activation)) {
+                attributes.program_config = config;
+                trailing_activations.clear();
+            }
+        }
     }
 
     auto output_tensor = ttnn::prim::matmul(

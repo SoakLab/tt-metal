@@ -66,17 +66,18 @@ struct Pick {
 // compute kernel config, device grid and arch) to its pick. Thread safe.
 class PickCache {
 public:
-    std::optional<Pick> find(const std::string& key) const;
+    // Shared, so that a hit (every matmul after the first) copies no description. Null when there is none.
+    std::shared_ptr<const Pick> find(const std::string& key) const;
     // Keeps the first pick stored under a key (concurrent first calls may both score; either result is the same)
-    Pick insert(const std::string& key, const Pick& pick);
+    std::shared_ptr<const Pick> insert(const std::string& key, Pick pick);
     // Stores a pick made again for a key (a pick that failed for lack of L1, retried with more free)
-    Pick replace(const std::string& key, const Pick& pick);
+    std::shared_ptr<const Pick> replace(const std::string& key, Pick pick);
     std::size_t size() const;
     void clear();
 
 private:
     mutable std::mutex mutex_;
-    std::unordered_map<std::string, Pick> picks_;
+    std::unordered_map<std::string, std::shared_ptr<const Pick>> picks_;
 };
 
 }  // namespace ttnn::operations::matmul::model

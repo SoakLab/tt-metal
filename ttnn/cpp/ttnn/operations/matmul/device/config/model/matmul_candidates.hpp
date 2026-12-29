@@ -40,6 +40,7 @@ struct MatmulDesc {
     DataType in0 = DataType::kBfloat16, in1 = DataType::kBfloat16, out = DataType::kBfloat16;
     std::uint32_t bias_tile_bytes = 0;  // tile size of a fused row bias; 0 without one
     std::uint32_t bias_rows = 0;        // the fused bias's height in tiles (1 for a row bias)
+    bool padded_layouts = false;        // also 2D layouts with per-core sizes a little above the smallest
     bool transpose_a = false;           // A's tiles transposed (the factories add an in0_transposed buffer)
     Fidelity fidelity = Fidelity::kHiFi2;
     bool fp32_dest_acc = false;
