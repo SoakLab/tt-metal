@@ -771,7 +771,7 @@ tt::tt_metal::ProgramDescriptor build_sparse_ring_sdpa_program_descriptor(
     const uint32_t pooled_last_tiles = pooled_chunks > 0 ? pooled_tiles - (pooled_chunks - 1) * Sk_chunk_t : 0u;
     // The reader reads whole mask rows; the plan page's scratch also stages the block counts (a word per block).
     const uint32_t mask_row_bytes = tensor_args.block_mask.logical_shape()[3] * sizeof(uint32_t);
-    const uint32_t plan_scratch_bytes = mask_n_blocks_pad * sizeof(uint32_t);
+    uint32_t plan_scratch_bytes = mask_n_blocks_pad * sizeof(uint32_t);
     // Validated on the op.
     TT_ASSERT(mask_nkc <= sparse_ring_k_chunk::kMaxPieces);
     TT_ASSERT(mask_nb <= mask_nb_pad);
@@ -912,6 +912,13 @@ tt::tt_metal::ProgramDescriptor build_sparse_ring_sdpa_program_descriptor(
     // (kPieceWords) and the pooled flag. A multiple of 16 words keeps the mask-row scratch after it 64 B aligned.
     const uint32_t plan_rec_words = tt::div_up(ct_mask_nb, 32u) + sparse_ring_k_chunk::kPieceWords + 1;
     const uint32_t plan_header_words = tt::round_up(plan_rec_words, 16u);
+    if (ring_size == 1) {
+        // The mask row of one shard leaves no room behind it. Make room for every slot's record, so the plan is one
+        // page read in place: a stack copy of the records of a long shard hung the compute threads.
+        plan_scratch_bytes = std::max<uint32_t>(
+            plan_scratch_bytes,
+            tt::round_up(mask_nw_pad + kResidentMaxSlots * plan_rec_words, 16u) * sizeof(uint32_t));
+    }
     // Group delivery: one producer per head group multicasts each piece. The K/V CBs hold 3 pieces with it (the
     // producer sends the next piece while members compute), 2 without.
     const bool group_mcast = use_head_chain;
