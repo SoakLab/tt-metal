@@ -120,7 +120,7 @@ Put both files into one folder, for example `C:\tt\wheels`:
 ```bat
 py -3.13 -m venv C:\tt\venv
 C:\tt\venv\Scripts\activate
-pip install --find-links C:\tt\wheels ttnn==0.86.0.dev20261228+windows1
+pip install --find-links C:\tt\wheels ttnn==0.86.0.dev20261228+windows2
 
 set PYTHONUTF8=1
 set TT_METAL_CACHE=C:\tt\cache
@@ -210,7 +210,7 @@ It trains models on the card: the forward pass, the gradients and the optimizers
 is called `ttml`. Install it into the environment of TT-NN, from the same folder of wheels:
 
 ```bat
-pip install --find-links C:\tt\wheels ttml==0.86.0.dev20261228+windows1
+pip install --find-links C:\tt\wheels ttml==0.86.0.dev20261228+windows2
 python ttml_hello.py
 ```
 
@@ -234,8 +234,9 @@ After it the matrix products, results in BFP4 and the copies in the memory of th
 
 | Part | What was run | Result |
 |---|---|---|
-| TT-NN, final build | the 23 test files of matrix products of Tenstorrent | 2,278 passed, 12 failed ([below](#what-does-not-work)), 2 failed as upstream expects, 531 skipped. 1,156 cases of `test_matmul.py` ran just before the last change, which only touches many products in one call with a result wider than 1024 |
-| TT-NN, final build | 169 tests of what is new: choice of the configuration, rounding to BFP4 | all passed |
+| TT-NN, final build | 25 test files of matrix products, most of them Tenstorrent's | 2,457 passed, 10 failed ([below](#what-does-not-work)), 2 failed as upstream expects, 531 skipped |
+| TT-NN, final build | 11 test files around [the latest corrections](changes.md#12-corrections-in-tt-nn): transposed tiles, `untilize`, `reshape`, `repeat`, `embedding`, attention one token at a time, sharded tensors | 2,857 passed, 6 failed ([below](#what-does-not-work)), 8 failed as upstream expects, 21 skipped |
+| TT-NN, final build | 105 tests of results in BFP4 that are rounded | all passed |
 | TT-NN, 29 December | 106 test files of Tenstorrent: convolutions, normalizations, matrix products, pooling, reductions, attention | 12,372 passed, 193 failed as upstream expects, 1,602 skipped. 109 failed in 12 files, and one file needs a package that is missing ([below](#what-does-not-work)). Version 0.81 fails all of them in the same way, except two cases of a new test, and 15 more |
 | TT-NN, 29 December | 119 operations, each against the PC in FP64, alternated twice with version 0.81 | median 1.05 times as fast, none less exact. Element-wise functions 2.3 to 5.9 times, conversion to BFP8 17 to 20 times, FP32 softmax exact to 7.7e-8 instead of 1.4e-3 |
 | TT-LLK | 1,251 tests: two from each of 750 test functions for Blackhole | 1,141 passed, 1 failed as upstream expects, 108 skipped, 1 failed (below) |
@@ -252,6 +253,8 @@ rest of TT-NN's functions one by one.
 
 ## What does not work
 
+- Tensors with transposed tiles (`ttnn.Tile((32, 32), transpose_tile=True)`) in anything but matrix products, `ttnn.untilize` and
+  `ttnn.reshape`: most operations stop with an error. [Without this fork they give wrong values](changes.md#12-corrections-in-tt-nn).
 - What upstream has for Linux only: the profiler (Tracy), several PCs together, the simulators, some tools.
 - PyTorch models as they are, with this package alone. [TT-Forge for Windows](https://github.com/SoakLab/tt-forge/tree/windows/windows)
   runs them on top of it without rewriting, and
@@ -270,12 +273,10 @@ rest of TT-NN's functions one by one.
     without [this fork's 32-bit sums](changes.md#3-matrix-products-in-steps), which cost 0.01 points of exactness where
     there is next to nothing to sum. With other random numbers of this size Tenstorrent's way is over the limit in 45 of
     150 cases, and this version in 60.
-  - `test_matmul_whole_padding_tiles.py`: two cases with a tensor B whose tiles are stored transposed
-    (`ttnn.Tile((32, 32), transpose_tile=True)`) and which has whole tiles of padding. The answer is wrong. It is wrong in
-    Tenstorrent's version too when this product runs on its own; the test passes there because the program kept from the
-    product before it happens to fit. Do not give such a tensor to `ttnn.matmul`. Transposed tiles without the padding
-    gave right answers here. In Tenstorrent's version they do not when a product of the same size with normal tiles ran
-    before, or the other way round; here that happens only with `matmul_equation_config` off.
+  - `test_untilize.py`: 4 cases with BFLOAT8_B. They take new random numbers each time and allow a difference of 0.025 plus 5%;
+    numbers above 4 in BFP8 can be off by 0.031. The values from the card equal those of the PC bit for bit.
+    `test_untilize_with_unpadding.py`: 2 cases expect other words in the error for an empty tensor on the PC. Tenstorrent's
+    unmodified version of 28 December gives the same values and the same words.
   - `test_eltwise_softmax_in_place.py` needs the package IPython, which was not installed here.
 - Tests of TT-LLK: `test_sfpu_ternary_approx_after_lreg_clobber` with Float16_b and a 16-bit destination gives 2.2e-8
   where its limit, measured by upstream with PyTorch 2.9.1, allows no rounding step at all. This PC has PyTorch 2.16, and

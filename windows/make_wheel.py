@@ -15,7 +15,7 @@ The version is the one of upstream that this branch comes from, with "+windows" 
 import ast, base64, glob, hashlib, os, pathlib, re, sys, tomllib, zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-VERSION = "0.86.0.dev20261228+windows1"
+VERSION = "0.86.0.dev20261228+windows2"
 SFPI = re.search(r"^sfpi_version='([\d.]+)'", (ROOT / "tt_metal/sfpi-version").read_text(), re.M).group(1) + "+windows1"
 PYTHON = f"cp{sys.version_info[0]}{sys.version_info[1]}"
 SOURCE = "https://github.com/SoakLab/tt-metal/tree/p150-windows"

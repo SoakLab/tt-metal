@@ -236,6 +236,16 @@ B를 자르는 것도 빨라졌습니다. 열의 가장 큰 값, 그 2의 거듭
 
 **풀링 출력 뒤에 놓인 텐서.** *Tenstorrent의 고침*을 열려 있는 제안 [#65460](https://github.com/tenstorrent/tt-metal/pull/65460)에서 가져왔습니다([#65096](https://github.com/tenstorrent/tt-metal/issues/65096)). 채널 수가 8타일보다 많고 8타일의 배수가 아니면(예: 384) `max_pool2d`, `avg_pool2d`, `grid_sample`의 마지막 채널 묶음이 묶음 전체를 써서, 출력 끝을 넘어 그다음 텐서를 덮어썼습니다. 새 판에서는 `grid_sample`의 나눠 담은 격자가 바로 그 자리에 놓입니다. p150a에서 Tenstorrent의 grid_sample 시험 8개가 틀렸고, 이 고침으로 224개가 모두 통과합니다.
 
+**뒤집은 타일.** `ttnn.Tile((32, 32), transpose_tile=True)`는 텐서의 타일을 하나하나 가로세로로 뒤집어 저장합니다. 행렬 곱의 가중치에 쓰라고 만든 것이고, 행렬 곱은 타일을 되돌려 읽습니다. 다른 기능은 그런 타일을 보통 타일로 읽습니다. p150a에서 부른 24가지 가운데 21가지가 오류 없이 틀린 값을 냈습니다. `ttnn.typecast`, `ttnn.concat`, `ttnn.add` 등입니다. `ttnn.untilize`와 `ttnn.reshape`도 틀렸습니다([#71931](https://github.com/tenstorrent/tt-metal/issues/71931)). 여유 타일이 통째로 붙은 가중치의 행렬 곱도 `ttnn.reshape`를 거치므로 틀렸습니다. 상대 오차가 1.4였고 이제 보통 타일과 같은 0.0045입니다. *만든 것*: `ttnn.untilize`와 `ttnn.reshape`는 타일을 먼저 되돌려 맞는 값을 냅니다. 다른 19가지, 곧 틀렸던 기능과 같은 방식으로 데이터를 옮기는 기능은 이제 까닭을 적은 오류로 멈춥니다. *Tenstorrent의 고침* [#67118](https://github.com/tenstorrent/tt-metal/pull/67118): 이것만 다른 두 텐서가 더는 같은 프로그램을 쓰지 않습니다.
+
+**DRAM에 폭으로 나눠 담은 가중치.** *Tenstorrent의 고침*을 열려 있는 제안 [#71775](https://github.com/tenstorrent/tt-metal/pull/71775)에서 가져왔습니다. 행렬 곱의 가중치를 폭으로 나눠 DRAM의 구역에 담고, 코어가 자기 몫보다 좁은 묶음으로 결과를 계산하면, 모든 묶음이 첫 묶음의 열을 읽었습니다. `core_grid`를 주면 `ttnn.matmul`이 스스로 그런 묶음을 골랐습니다.
+
+**한 토큰씩 계산하는 어텐션.** *Tenstorrent의 고침*을 열려 있는 제안 [#71774](https://github.com/tenstorrent/tt-metal/pull/71774)에서 가져왔습니다. 먼저 합치는 두 키 묶음이 마스크로 통째로 가려지면(왼쪽에 채움이 있을 때 등) `scaled_dot_product_attention_decode`가 0만 냈습니다.
+
+**번호로 고르는 좁은 줄.** *Tenstorrent의 고침*을 열려 있는 제안 [#71853](https://github.com/tenstorrent/tt-metal/pull/71853)에서 가져왔습니다. 폭이 8이나 24인 BFLOAT16 표가 DRAM에 있고 번호가 코어 메모리에 있으면 `ttnn.embedding`이 틀린 줄을 냈습니다.
+
+**맡은 조각이 없는 코어.** *Tenstorrent의 고침*을 열려 있는 제안 [#71788](https://github.com/tenstorrent/tt-metal/pull/71788)에서 가져왔습니다. 첫 텐서를 높이로 나눠 담은 코어가 배치의 코어보다 적고 둘째가 한 열이나 숫자 하나이면, `ttnn.add` 등 두 텐서를 받는 연산이 끝없이 기다렸습니다. 멈춤은 여기서 재현하지 않았고, 고친 뒤 값이 맞는 것만 확인했습니다.
+
 ## 모든 커밋
 
 `git log --oneline 7c8c884d78..p150-windows`로도 볼 수 있습니다(합칠 때 함께 들어온 Tenstorrent의 커밋도 나옵니다).
@@ -288,5 +298,23 @@ B를 자르는 것도 빨라졌습니다. 열의 가장 큰 값, 그 2의 거듭
 | `00d0fad31f` | 어텐션 역전파: 읽기를 나눠 씀, 새 코드로 옮김 |
 | `c7ec893d4c` | 풀링이 출력 끝을 넘어 쓰지 않음(Tenstorrent의 #65460) |
 | `143bd5828a` | `ozaki_matmul`: 코어들이 읽기와 조각을 나눠 씀, 더 빠른 자르기 |
+| `e433d449e5` | 행렬 곱: 한 줄씩 명령을 묶음 |
+| `e04dfc5202` | 행렬 곱: 다음 입력이 오는 동안 결과를 내보냄 |
+| `51603c96e1` | 행렬 곱: 예상 시간이 가장 짧은 설정을 고름 |
+| `13dbd1e408` | 행렬 곱: 합을 32비트로 |
+| `15d28ab4c1` | BFP4로 받는 결과를 자르지 않고 반올림 |
+| `d56d1d8f3f` | `ttnn.tilize`로 BFP4를 만들 때 반올림(Tenstorrent의 #70247) |
+| `f31de865ca` | 윈도우에서 카드로 보낼 데이터를 빠르게 복사 |
+| `3f6cb6ef28` | 늦은 답을 가려내고, PC 메모리를 카드에 빌려주고, 답을 멈춘 카드를 알리는 tt-umd |
+| `e34bbb2d97` | 실시간 기록 장치는 부탁할 때만 켬 |
+| `3e47d8202d` | `.cpu()`가 새 메모리를 0으로 먼저 채우지 않음 |
+| `b999dd8452` | 파이썬 모듈을 링크 최적화 없이 연결 |
+| `82fd2efb09` | 메모리 빌려주기는 부탁할 때만, 아니면 복사 |
+| `403c9dd357` | 폭으로 나눠 DRAM에 담은 가중치의 행렬 곱(Tenstorrent의 #71775) |
+| `7b1ff05cbd` | 키 묶음 두 개가 가려진, 한 토큰씩 계산하는 어텐션(Tenstorrent의 #71774) |
+| `2c3a4f6ac2` | 좁은 줄을 고르는 `ttnn.embedding`(Tenstorrent의 #71853) |
+| `c4378c1034` | 조각이 없는 코어가 있을 때 두 텐서를 받는 연산(Tenstorrent의 #71788) |
+| `d9cbe74b9c` | 프로그램을 구분할 때 뒤집은 타일도 봄(Tenstorrent의 #67118) |
+| `6bf3131d2a` | 뒤집은 타일: `untilize`와 `reshape`는 맞는 값, 나머지는 오류 |
 
 어텐션과 손실의 커널, 행렬 곱, TT-LLK는 Tenstorrent의 것이고, 이 포크는 여기에 적은 부분을 바꿨습니다. 어텐션에서 점수 전체 대신 합계만 이어 가는 것은 FlashAttention(T. Dao 외, 2022)의 생각이며, TT-Train이 원래 쓰고 있었습니다.

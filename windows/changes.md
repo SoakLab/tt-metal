@@ -25,7 +25,7 @@ To see the difference to Tenstorrent's code yourself: `git diff 4122f9e3f5 p150-
 | **TT-NN** | [Faster matrix products](#3-matrix-products-in-steps): configurations chosen by their estimated time, results that leave while the next inputs arrive, activations in the same program: over 21 shapes the median is 1.16 times as fast in BF16 and 1.15 times in BFP8, the best 2.0 times, with smaller errors in BF16 | yes |
 | **TT-NN** | [`ttnn.precise`](#4-products-in-fp32-and-fp64): products in FP32 and FP64 about as exact as those of a processor, and more exact ones in FP16 | yes, but tt-winblas is for Windows |
 | **TT-NN** | [`ozaki_matmul` shares its reads and slices](#4-products-in-fp32-and-fp64): Tenstorrent's exact FP32 product, 1.3 to 3 times as fast if all sizes are 1024 or more | yes |
-| **TT-NN** | [Right results for convolutions with much padding or dilation, for `ozaki_slice_weight` after a minimum, `topk` or `sort`, and for tensors next to the output of pooling; rows of 32-bit numbers picked by index](#12-corrections-in-tt-nn) | yes |
+| **TT-NN** | [Right results for convolutions with much padding or dilation, for `ozaki_slice_weight` after a minimum, `topk` or `sort`, for tensors next to the output of pooling, and for five more cases; rows of 32-bit numbers picked by index](#12-corrections-in-tt-nn) | yes |
 | **TT-NN** | [A program descriptor can be used again](#5-using-a-program-again) for other tensors | yes |
 | **TT-Train** | [The backward pass of attention reads keys and values once for several rows](#6-attention-that-shares-its-reads) | yes |
 | **TT-Train** | [Attention stays precise over long sequences](#7-attention-that-stays-precise) | yes |
@@ -236,6 +236,16 @@ Also *built*: the gradient of the bias of linear layers is summed with TT-NN's r
 
 **What comes after the output of pooling.** *Tenstorrent's correction*, taken from its open change [#65460](https://github.com/tenstorrent/tt-metal/pull/65460) ([#65096](https://github.com/tenstorrent/tt-metal/issues/65096)). With a number of channels above 8 tiles that is not a multiple of 8 tiles, such as 384, the last block of channels of `max_pool2d`, `avg_pool2d` and `grid_sample` wrote a whole block, past the end of the output, over whatever tensor came next. In the new version a sharded grid of `grid_sample` lies there: 8 of Tenstorrent's tests of it failed on a p150a, and all 224 pass with the correction.
 
+**Transposed tiles.** `ttnn.Tile((32, 32), transpose_tile=True)` stores every tile of a tensor transposed. It is meant for the weights of matrix products, which turn the tiles back. Other operations read such tiles as normal ones: of 24 calls tried on a p150a, 21 gave wrong values without an error, among them `ttnn.typecast`, `ttnn.concat` and `ttnn.add`. `ttnn.untilize` and `ttnn.reshape` did too ([#71931](https://github.com/tenstorrent/tt-metal/issues/71931)). So did a product whose weight has whole tiles of padding, as it goes through `ttnn.reshape`: the relative error was 1.4 and is now 0.0045, as with normal tiles. *Built*: `ttnn.untilize` and `ttnn.reshape` turn the tiles first and give right values. 19 other operations, those that were wrong and the ones that move data in the same way, now stop with an error that names the cause. *Tenstorrent's correction* [#67118](https://github.com/tenstorrent/tt-metal/pull/67118): two tensors that differ only in this do not share a program any more.
+
+**Weights in DRAM, split by width.** *Tenstorrent's correction*, taken from its open change [#71775](https://github.com/tenstorrent/tt-metal/pull/71775). If the weight of a product was split by width over the banks of the DRAM, and each core computed its output in blocks narrower than its share, every block read the first block's columns. `ttnn.matmul` chose such blocks by itself with `core_grid`.
+
+**Attention, one token at a time.** *Tenstorrent's correction*, taken from its open change [#71774](https://github.com/tenstorrent/tt-metal/pull/71774). `scaled_dot_product_attention_decode` gave only zeros if the mask closed two whole chunks of keys that are joined first, as with padding on the left.
+
+**Narrow rows picked by index.** *Tenstorrent's correction*, taken from its open change [#71853](https://github.com/tenstorrent/tt-metal/pull/71853). `ttnn.embedding` gave wrong rows for tables in BFLOAT16 that are 8 or 24 numbers wide, with the table in DRAM and the indices in the memory of the cores.
+
+**Cores without a shard.** *Tenstorrent's correction*, taken from its open change [#71788](https://github.com/tenstorrent/tt-metal/pull/71788). `ttnn.add` and other operations on two tensors waited forever if the first was split by height over fewer cores than its grid has, and the second was one column or one number. The hang was not reproduced here, only the right values afterwards.
+
 ## All commits
 
 `git log --oneline 7c8c884d78..p150-windows` shows them too, with those of Tenstorrent that came with the merge.
@@ -288,5 +298,23 @@ Also *built*: the gradient of the bias of linear layers is summed with TT-NN's r
 | `00d0fad31f` | attention backward: shared reads, moved onto the new code |
 | `c7ec893d4c` | pooling does not write past its output (Tenstorrent's #65460) |
 | `143bd5828a` | `ozaki_matmul`: cores share their reads and slices, faster slicing |
+| `e433d449e5` | matrix products: one instruction sequence per row of a subblock |
+| `e04dfc5202` | matrix products: the output leaves while the next inputs arrive |
+| `51603c96e1` | matrix products: the configuration with the shortest estimated time |
+| `13dbd1e408` | matrix products: sums in 32 bits |
+| `15d28ab4c1` | results in BFP4 are rounded, not cut off |
+| `d56d1d8f3f` | `ttnn.tilize` to BFP4 rounds (Tenstorrent's #70247) |
+| `f31de865ca` | copies for the card with streaming stores on Windows |
+| `3f6cb6ef28` | the tt-umd with late answers told apart, host memory for the card, and cards that stopped answering |
+| `e34bbb2d97` | the real-time profiler starts only on request |
+| `3e47d8202d` | faster `.cpu()`: new memory is not filled with zeros first |
+| `b999dd8452` | the Python module is linked without link time optimization |
+| `82fd2efb09` | tensors are copied unless lending their memory is asked for |
+| `403c9dd357` | products with a weight split by width over the DRAM (Tenstorrent's #71775) |
+| `7b1ff05cbd` | attention one token at a time with two closed chunks of keys (Tenstorrent's #71774) |
+| `2c3a4f6ac2` | `ttnn.embedding` of narrow rows (Tenstorrent's #71853) |
+| `c4378c1034` | operations on two tensors with cores that hold no shard (Tenstorrent's #71788) |
+| `d9cbe74b9c` | transposed tiles are part of what tells programs apart (Tenstorrent's #67118) |
+| `6bf3131d2a` | transposed tiles: right values from `untilize` and `reshape`, errors from the rest |
 
 The kernels of attention and of the loss, the matrix product and TT-LLK are Tenstorrent's; this fork changed the parts named here. Keeping the running sums of attention instead of all scores is the idea of FlashAttention (T. Dao and others, 2022), which TT-Train already used.

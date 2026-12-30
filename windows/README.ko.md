@@ -116,7 +116,7 @@ windows\build_metal.cmd 8 metal_example_add_2_integers_in_compute
 ```bat
 py -3.13 -m venv C:\tt\venv
 C:\tt\venv\Scripts\activate
-pip install --find-links C:\tt\wheels ttnn==0.86.0.dev20261228+windows1
+pip install --find-links C:\tt\wheels ttnn==0.86.0.dev20261228+windows2
 
 set PYTHONUTF8=1
 set TT_METAL_CACHE=C:\tt\cache
@@ -205,7 +205,7 @@ tt-exalens는 이 잠금을 보지 않습니다. 잠금 없이 시험을 돌리�
 계산(AdamW, SGD)이 모두 카드에서 돕니다. 파이썬 꾸러미 이름은 `ttml`입니다. TT-NN을 깐 환경에 같은 폴더에서 설치합니다.
 
 ```bat
-pip install --find-links C:\tt\wheels ttml==0.86.0.dev20261228+windows1
+pip install --find-links C:\tt\wheels ttml==0.86.0.dev20261228+windows2
 python ttml_hello.py
 ```
 
@@ -229,8 +229,9 @@ BFP4로 받는 결과, PC 메모리 안의 복사를 바꿨고, 관련된 시험
 
 | 부분 | 돌려 본 것 | 결과 |
 |---|---|---|
-| TT-NN, 마지막 빌드 | Tenstorrent의 행렬 곱 시험 파일 23개 | 2,278개 통과, 12개 실패([아래](#안-되는-것)), 원본이 예상한 대로 2개 실패, 531개 건너뜀. `test_matmul.py`의 1,156가지는 마지막 변경 바로 전에 돌림. 그 변경은 폭이 1024보다 넓은 결과를 여러 쌍 한꺼번에 곱할 때만 쓰임 |
-| TT-NN, 마지막 빌드 | 새로 들어간 것의 시험 169개: 설정 고르기, BFP4로 반올림 | 모두 통과 |
+| TT-NN, 마지막 빌드 | 행렬 곱 시험 파일 25개(대부분 Tenstorrent의 것) | 2,457개 통과, 10개 실패([아래](#안-되는-것)), 원본이 예상한 대로 2개 실패, 531개 건너뜀 |
+| TT-NN, 마지막 빌드 | [이번에 바로잡은 것](changes.ko.md#12-tt-nn에서-바로잡은-것) 둘레의 시험 파일 11개: 뒤집은 타일, `untilize`, `reshape`, `repeat`, `embedding`, 한 토큰씩 계산하는 어텐션, 나눠 담은 텐서 | 2,857개 통과, 6개 실패([아래](#안-되는-것)), 원본이 예상한 대로 8개 실패, 21개 건너뜀 |
+| TT-NN, 마지막 빌드 | BFP4로 받는 결과를 반올림하는 시험 105개 | 모두 통과 |
 | TT-NN, 12월 29일 | Tenstorrent의 시험 파일 106개: 합성곱, 정규화, 행렬 곱, 풀링, 줄이기, 어텐션 | 12,372개 통과, 원본이 "실패하는 것이 맞다"고 표시해 둔 193개 실패, 1,602개 건너뜀. 12개 파일에서 109개 실패, 파일 하나는 없는 꾸러미가 필요함([아래](#안-되는-것)). 옛 판(0.81)도 새로 생긴 시험 두 개를 빼고는 모두 똑같이 틀리고, 15개를 더 틀림 |
 | TT-NN, 12월 29일 | 연산 119개를 PC의 FP64 답과 견주며 옛 판(0.81)과 번갈아 두 번 잼 | 가운데값 1.05배 빠름, 덜 정확해진 것 없음. 원소별 함수 2.3~5.9배, BFP8로 바꾸기 17~20배, FP32 softmax 오차 1.4e-3 → 7.7e-8 |
 | TT-LLK | 시험 1,251개. Blackhole용 시험 함수 750개에서 두 개씩 | 1,141개 통과, 원본이 예상한 대로 1개 실패, 108개 건너뜀, 1개 실패(아래) |
@@ -246,6 +247,8 @@ multilingual-e5-base(문장을 숫자로 바꾸는 모델), 1초에 문장 3500~
 
 ## 안 되는 것
 
+- 타일을 뒤집어 저장한 텐서(`ttnn.Tile((32, 32), transpose_tile=True)`)를 행렬 곱, `ttnn.untilize`, `ttnn.reshape` 말고 다른 곳에 쓰기.
+  대부분의 기능이 오류로 멈춥니다. [이 포크가 아니면 틀린 값이 나옵니다](changes.ko.md#12-tt-nn에서-바로잡은-것).
 - 원본에도 리눅스용만 있는 것: 성능 분석기(Tracy), PC 여러 대를 묶어 쓰기, 시뮬레이터, 일부 도구.
 - 이 꾸러미만으로 PyTorch 모델을 그대로 돌리는 것. 이 위에 [윈도우용 TT-Forge](https://github.com/SoakLab/tt-forge/blob/windows/windows/README.ko.md)를
   깔면 모델을 고치지 않고 돌릴 수 있습니다. 커널을 파이썬으로 직접 쓰려면
@@ -262,10 +265,9 @@ multilingual-e5-base(문장을 숫자로 바꾸는 모델), 1초에 문장 3500~
   - `test_linear.py`: 숫자 하나와 32개를 곱하는 두 가지가 0.47%까지 허용되는 곳에서 0.49%와 0.52% 틀립니다.
     [합을 32비트로 하는 이 판의 변경](changes.ko.md#3-행렬-곱을-단계로-나누기)이 없으면 통과합니다. 더할 것이 거의 없을 때는 이 변경으로 오차가
     0.01%포인트 늘어납니다. 같은 크기를 다른 무작위 수 150벌로 해 보면 한도를 넘는 것이 Tenstorrent의 방식은 45벌, 이 판은 60벌입니다.
-  - `test_matmul_whole_padding_tiles.py`: 타일을 가로세로로 뒤집어 저장하고(`ttnn.Tile((32, 32), transpose_tile=True)`) 여유 타일까지
-    붙은 텐서 B를 곱하는 두 가지. 답이 틀립니다. Tenstorrent의 판도 이 곱만 따로 하면 틀립니다. 그쪽에서 시험이 통과하는 것은 바로 앞의 곱에서
-    저장해 둔 프로그램이 우연히 맞기 때문입니다. 이런 텐서는 `ttnn.matmul`에 넣지 마세요. 여유 타일이 없는 뒤집힌 타일은 여기서 답이 맞았습니다.
-    Tenstorrent의 판은 같은 크기의 보통 타일을 먼저 곱했거나 그 반대일 때 이것도 틀리고, 이 판은 `matmul_equation_config`를 껐을 때만 그렇습니다.
+  - `test_untilize.py`: BFLOAT8_B 네 가지. 돌릴 때마다 새 무작위 숫자를 쓰고 0.025에 5%를 더한 차이까지 허용하는데, BFP8에서 4보다 큰 숫자는
+    0.031까지 다를 수 있습니다. 카드가 낸 값은 PC가 낸 값과 비트까지 같습니다. `test_untilize_with_unpadding.py`: PC에 있는 빈 텐서를
+    거절하는 오류의 글이 시험이 기대하는 것과 다른 두 가지. 고치지 않은 Tenstorrent의 12월 28일 판도 값과 글이 똑같습니다.
   - `test_eltwise_softmax_in_place.py`는 IPython 꾸러미가 있어야 합니다. 이 PC에는 깔지 않았습니다.
 - TT-LLK 시험: `test_sfpu_ternary_approx_after_lreg_clobber`의 Float16_b, 16비트 대상 레지스터 경우가 2.2e-8을 냅니다.
   원본이 PyTorch 2.9.1로 잰 한도는 반올림 단계를 하나도 허용하지 않습니다. 이 PC는 PyTorch 2.16이고 입력은 무작위라, 그것이
