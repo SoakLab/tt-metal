@@ -726,7 +726,8 @@ tt::tt_metal::ProgramDescriptor build_sparse_ring_sdpa_program_descriptor(
     const uint32_t q_local_padded_N = q_shape[2];
     const uint32_t kv_local_padded_N = tensor_args.local_kv_seq_len();
     const uint32_t ring_size = static_cast<uint32_t>(args.all_gather_operation_attributes.ring_size);
-    const uint32_t gathered_padded_N = k_shape[2];
+    // One device never reads the gathered buffers, which may then be shorter than K / V.
+    const uint32_t gathered_padded_N = ring_size == 1 ? std::max<uint32_t>(k_shape[2], kv_local_padded_N) : k_shape[2];
 
     // MHA only (validated): no GQA grouped chains. One local K head shares K over every core (shared-K chain).
     constexpr bool gqa_grouped_kv = false;
@@ -773,7 +774,9 @@ tt::tt_metal::ProgramDescriptor build_sparse_ring_sdpa_program_descriptor(
     const uint32_t mask_row_bytes = tensor_args.block_mask.logical_shape()[3] * sizeof(uint32_t);
     uint32_t plan_scratch_bytes = mask_n_blocks_pad * sizeof(uint32_t);
     // Validated on the op.
-    TT_ASSERT(mask_nkc <= sparse_ring_k_chunk::kMaxPieces);
+    TT_ASSERT(mask_nkc <= sparse_ring_k_chunk::max_pieces(ring_size == 1));
+    const uint32_t piece_words = mask_nkc > sparse_ring_k_chunk::kMaxPieces ? sparse_ring_k_chunk::kLongPieceWords
+                                                                            : sparse_ring_k_chunk::kPieceWords;
     TT_ASSERT(mask_nb <= mask_nb_pad);
     TT_ASSERT(Sk_chunk_t % block_tiles == 0);
     TT_ASSERT(Sq_chunk_t == block_tiles);
@@ -909,8 +912,8 @@ tt::tt_metal::ProgramDescriptor build_sparse_ring_sdpa_program_descriptor(
     }
 
     // The plan page's header carries the shard's kept-block bits (one word per 32 blocks) plus the union piece bits
-    // (kPieceWords) and the pooled flag. A multiple of 16 words keeps the mask-row scratch after it 64 B aligned.
-    const uint32_t plan_rec_words = tt::div_up(ct_mask_nb, 32u) + sparse_ring_k_chunk::kPieceWords + 1;
+    // (piece_words) and the pooled flag. A multiple of 16 words keeps the mask-row scratch after it 64 B aligned.
+    const uint32_t plan_rec_words = tt::div_up(ct_mask_nb, 32u) + piece_words + 1;
     const uint32_t plan_header_words = tt::round_up(plan_rec_words, 16u);
     if (ring_size == 1) {
         // The mask row of one shard leaves no room behind it. Make room for every slot's record, so the plan is one
@@ -1810,6 +1813,8 @@ tt::tt_metal::ProgramDescriptor build_sparse_ring_sdpa_program_descriptor(
         {"kv_cb_pages", kv_cb_pages},
         // Words of per-shard kept-block bits in each plan page (block b: word b/32, bit b%32).
         {"plan_block_words", tt::div_up(ct_mask_nb, 32u)},
+        // Words of the union piece bits: one bit per K piece of the shard.
+        {"piece_words", piece_words},
         // Words of the plan page header, a multiple of 16 (see plan_header_words above).
         {"plan_header_words", plan_header_words},
         // Group delivery by multicast (see group_mcast above).

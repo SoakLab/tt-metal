@@ -108,6 +108,10 @@ void validate_all_gather_on_program_cache_miss(
         auto output_shape = output_tensor.logical_shape();
         auto expected_output_shape = input_tensors[i].logical_shape();
         expected_output_shape[operation_attributes.dim] *= operation_attributes.ring_size;
+        if (operation_attributes.ring_size == 1) {
+            // One device: the reader takes K / V from the inputs, so the gathered buffers need no room for them.
+            expected_output_shape[operation_attributes.dim] = tt::constants::TILE_HEIGHT;
+        }
         for (int d = 0; d < static_cast<int>(output_shape.rank()); ++d) {
             if (d == operation_attributes.dim) {
                 TT_FATAL(
@@ -311,7 +315,8 @@ void SparseRingSDPADeviceOperation::validate_on_program_cache_miss(
     const auto DH = q_shape[3];
     const auto N_local_q = q_shape[2];
     const auto N_local_kv = tensor_args.local_kv_seq_len();
-    const auto N_global = k_shape[2];
+    // One device never uses the gathered buffers, which may then be shorter than K / V.
+    const auto N_global = args.ring_size == 1 ? N_local_kv : k_shape[2];
 
     TT_FATAL(B == 1, "SparseRingSDPA supports batch 1 only, got batch {}", B);
     TT_FATAL(NQH > 0 && NKH > 0, "Q and K num_heads must be greater than 0. Got Q: {}, K: {}", NQH, NKH);
@@ -433,8 +438,10 @@ void SparseRingSDPADeviceOperation::validate_on_program_cache_miss(
         mask_cols,
         mask.logical_shape());
     const uint32_t nkc_local = tt::div_up(N_local_kv, args.get_k_chunk_size());
+    const uint32_t max_pieces = sparse_ring_k_chunk::max_pieces(
+        args.ring_size == 1 && !args.dynamic_local_n && input_tensor_q.device()->arch() == tt::ARCH::BLACKHOLE);
     TT_FATAL(
-        nkc_local <= kMaxPieces, "SparseRingSDPA: at most {} K pieces per shard ({} given)", kMaxPieces, nkc_local);
+        nkc_local <= max_pieces, "SparseRingSDPA: at most {} K pieces per shard ({} given)", max_pieces, nkc_local);
     if (tensor_args.logical_n_tensor.has_value()) {
         const auto& t = *tensor_args.logical_n_tensor;
         TT_FATAL(
@@ -612,7 +619,8 @@ tt::tt_metal::operation::OpPerformanceModelGeneral<Tensors> SparseRingSDPADevice
     }
 
     const auto& q_shape = tensor_args.input_q.logical_shape();
-    const auto& gathered_k_shape = tensor_args.gathered_k.logical_shape();
+    const uint32_t global_kv_rows =
+        args.ring_size == 1 ? tensor_args.local_kv_seq_len() : tensor_args.gathered_k.logical_shape()[2];
 
     const CoreCoord grid = args.program_config.compute_with_storage_grid_size;
     // QK^T and softmax @ V dominate the modeled cycles, so use their fidelity when it is overridden.
@@ -624,7 +632,7 @@ tt::tt_metal::operation::OpPerformanceModelGeneral<Tensors> SparseRingSDPADevice
         q_shape[0],
         q_shape[1],
         q_shape[2],
-        gathered_k_shape[2],
+        global_kv_rows,
         q_shape[3],
         tensor_args.input_v.logical_shape()[3],
         /*is_causal=*/false,

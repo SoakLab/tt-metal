@@ -14,6 +14,13 @@ namespace sparse_ring_k_chunk {
 constexpr uint32_t kPieceWords = 4;
 // K pieces a shard may hold.
 constexpr uint32_t kMaxPieces = 32 * kPieceWords;
+// The same for one Blackhole device, whose shard is the whole sequence. Pieces above 896 rows leave room in L1 for so
+// few Q blocks per pass that the extra passes cost more than half the time. The kernels take the count in use as the
+// "piece_words" named arg; Wormhole's L1 scratch holds kPieceWords per Q block.
+constexpr uint32_t kLongPieceWords = 8;
+constexpr uint32_t max_pieces(bool one_blackhole_device) {
+    return 32 * (one_blackhole_device ? kLongPieceWords : kPieceWords);
+}
 // The smallest derived K chunk, in rows.
 constexpr uint32_t kChunkFloor = 256;
 

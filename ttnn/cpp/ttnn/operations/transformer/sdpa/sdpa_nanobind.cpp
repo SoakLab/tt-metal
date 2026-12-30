@@ -924,11 +924,13 @@ void bind_sdpa(nb::module_& mod) {
             pooled_v (ttnn.Tensor, optional): [1, H, ring_size * nb_pad, D] TILE in k's dtype, mean V per block.
 
         Keyword args:
-            persistent_output_buffer_k (ttnn.Tensor): gathered K buffer.
-            persistent_output_buffer_v (ttnn.Tensor): gathered V buffer.
+            persistent_output_buffer_k (ttnn.Tensor): gathered K buffer. On one device (ring_size 1) nothing is
+                gathered: a tile row (32 rows) is enough.
+            persistent_output_buffer_v (ttnn.Tensor): gathered V buffer, likewise.
             logical_n (int): logical (unpadded) global sequence length.
             program_config (ttnn.SDPAProgramConfig): q_chunk_size must be 64 (the compute block); k_chunk_size sets
-                the K/V piece size and must be a multiple of 64. k_chunk_size None (the default, unset): the op
+                the K/V piece size and must be a multiple of 64, at least the per-device rows / 128 (/ 256 on one
+                Blackhole device). k_chunk_size None (the default, unset): the op
                 derives it, the smallest multiple of 64 that fits the per-device rows in 128 pieces, at least
                 256 rows. With logical_n_tensor it is derived per call on device from the call's rows, under a ceiling
                 derived from the gathered capacity (which sizes the buffers); requires kept blocks only.

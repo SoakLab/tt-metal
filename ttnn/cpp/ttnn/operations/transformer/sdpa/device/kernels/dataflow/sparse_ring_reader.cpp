@@ -65,14 +65,16 @@ SPARSE_RING_HOT void row_bits(
     }
 }
 
+// 32-bit words of a piece bitmask: one bit per K piece of the shard.
+constexpr uint32_t kPieceWords = get_named_compile_time_arg_val("piece_words");
+
 // Piece k (blocks [k * blocks_per_piece, (k + 1) * blocks_per_piece)) is kept when any of its blocks is: bit k of
 // piece_words (word k/32, bit k%32).
 template <uint32_t kWords>
 SPARSE_RING_HOT void piece_bits(
     const uint32_t (&words)[kWords], uint32_t nb, uint32_t pieces, uint32_t blocks_per_piece, uint32_t* piece_words) {
-    static_assert(sparse_ring_k_chunk::kMaxPieces <= 32 * sparse_ring_k_chunk::kPieceWords, "one bit per piece");
-    ASSERT(pieces <= sparse_ring_k_chunk::kMaxPieces);
-    uint32_t bits[sparse_ring_k_chunk::kPieceWords] = {};
+    ASSERT(pieces <= 32 * kPieceWords);
+    uint32_t bits[kPieceWords] = {};
     for (uint32_t k = 0; k < pieces; ++k) {
         bool kept = false;
         for (uint32_t j = 0; j < blocks_per_piece && !kept; ++j) {
@@ -83,7 +85,7 @@ SPARSE_RING_HOT void piece_bits(
             bits[k >> 5] |= 1u << (k & 31);
         }
     }
-    for (uint32_t w = 0; w < sparse_ring_k_chunk::kPieceWords; ++w) {
+    for (uint32_t w = 0; w < kPieceWords; ++w) {
         piece_words[w] = bits[w];
     }
 }
@@ -171,7 +173,7 @@ void kernel_main() {
         dynamic_local_n ? (kv_local_padded_Nt + Sk_chunk_t - 1) / Sk_chunk_t : num_local_k_chunks_ct;
     ASSERT(
         Sk_chunk_t <= Sk_max_t && Sk_chunk_t % pooled_bias_gen::kBlockTiles == 0 &&
-        num_local_k_chunks <= sparse_ring_k_chunk::kMaxPieces);
+        num_local_k_chunks <= 32 * sparse_ring_bits::kPieceWords);
     const uint32_t num_q_chunks = dynamic_local_n ? (q_local_padded_Nt + Sq_chunk_t - 1) / Sq_chunk_t : num_q_chunks_ct;
     const uint32_t call_chunk_size_t = q_local_padded_Nt * ring_size;
     const uint32_t kv_region_Nt = q_local_padded_Nt / kv_stripe_split;
@@ -705,7 +707,7 @@ void kernel_main() {
             };
             // Chunk i's piece words (res_words) and its head segment's union (seg_words), kPieceWords from word
             // i * kPieceWords.
-            constexpr uint32_t kPW = sparse_ring_k_chunk::kPieceWords;
+            constexpr uint32_t kPW = sparse_ring_bits::kPieceWords;
 #if defined(ARCH_WORMHOLE)
             uint32_t* const res_words = reader_tables + 3 * kResMax;
             uint32_t* const seg_words = reader_tables + (3 + kPW) * kResMax;

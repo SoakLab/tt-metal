@@ -1160,15 +1160,14 @@ void sdpa_ring_resident(
     constexpr uint32_t kMaxBlocksPerPiece = Sk_max_t / kBlockTiles;
     const uint32_t blocks_per_piece = Sk_chunk_t / kBlockTiles;
     constexpr uint32_t kBW = plan_block_words;
-    constexpr uint32_t kPW = sparse_ring_k_chunk::kPieceWords;
+    constexpr uint32_t kPW = get_named_compile_time_arg_val("piece_words");
     static_assert(Sk_max_t % kBlockTiles == 0, "a piece holds whole blocks");
     static_assert(
         kBW >= 1 && kBW + kPW + 1 <= plan_header_words,
         "the plan header holds the block words, the union bits and the flag");
     static_assert(kMaxBlocksPerPiece <= 255 && Sk_max_t <= 255, "run tables are byte-indexed");
     ASSERT(
-        Sk_chunk_t <= Sk_max_t && Sk_chunk_t % kBlockTiles == 0 &&
-        num_local_k_chunks <= sparse_ring_k_chunk::kMaxPieces);
+        Sk_chunk_t <= Sk_max_t && Sk_chunk_t % kBlockTiles == 0 && num_local_k_chunks <= 32 * kPW);
 
     // CB capacities, as the program factory allocates them for resident Q: the score
     // scratch holds max(qk_tiles, slots x Sq_chunk_t x kBlockTiles); the max/alpha scratches and the max/sum slot
@@ -1530,7 +1529,8 @@ void sdpa_ring_resident(
         // One head, so the reader's entries are this head's streamed pieces in k order. Step them two at a time when
         // neither is a masked tail piece, the pair does not wrap the K/V CB end and at most one of the two has
         // key-bias tiles (a step holds one piece's, contiguous in the CB); otherwise one at a time.
-        constexpr uint32_t kMaxPieces = sparse_ring_k_chunk::kMaxPieces;  // the union words' range
+        constexpr uint32_t kMaxPieces = 32 * kPW;  // the union words' range
+        static_assert(kMaxPieces <= 256, "piece indices are bytes");
 #if defined(SPARSE_RING_L1_TABLES)
         uint8_t* const ks = sparse_ring_l1_scratch<uint8_t>(1536);
 #else
