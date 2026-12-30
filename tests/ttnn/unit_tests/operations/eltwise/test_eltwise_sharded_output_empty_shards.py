@@ -49,3 +49,21 @@ def test_l1_interleaved_inputs_sharded_output(device, op, output):
         output = ttnn.addcmul(inputs[0], inputs[1], inputs[2], value=0.5, memory_config=memory_config)
         expected = a + 0.5 * b * c
     assert_with_pcc(expected, ttnn.to_torch(output), 0.999)
+
+
+@pytest.mark.parametrize("b_shape", [[1, 1, 256, 1], [1, 1, 1, 1]], ids=["column", "scalar"])
+@pytest.mark.parametrize("op", ["add", "subtract", "multiply", "gt"])
+def test_height_sharded_input_with_spare_cores_and_broadcast(device, op, b_shape):
+    """Four shards on a grid of five cores: the core without a shard must not be given work (it would wait forever)."""
+    torch.manual_seed(0)
+    a = torch.randn(1, 1, 256, 64, dtype=torch.bfloat16)
+    b = torch.randn(b_shape, dtype=torch.bfloat16)
+    grid = ttnn.CoreRangeSet({ttnn.CoreRange(ttnn.CoreCoord(0, 0), ttnn.CoreCoord(0, 4))})
+    shard_spec = ttnn.ShardSpec(grid, [64, 64], ttnn.ShardOrientation.ROW_MAJOR)
+    sharded = ttnn.MemoryConfig(ttnn.TensorMemoryLayout.HEIGHT_SHARDED, ttnn.BufferType.L1, shard_spec)
+    output = getattr(ttnn, op)(
+        ttnn.from_torch(a, layout=ttnn.TILE_LAYOUT, device=device, memory_config=sharded),
+        ttnn.from_torch(b, layout=ttnn.TILE_LAYOUT, device=device),
+    )
+    expected = getattr(torch, op)(a.float(), b.float()).float()
+    assert torch.allclose(expected, ttnn.to_torch(output).float(), rtol=2**-7, atol=2**-7)
