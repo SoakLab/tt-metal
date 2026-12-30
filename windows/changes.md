@@ -20,7 +20,7 @@ To see the difference to Tenstorrent's code yourself: `git diff 4122f9e3f5 p150-
 | **Windows** | [Programs end cleanly](#1-windows) when the PC slept or the card was reset, and with the debug servers on | no |
 | **Windows** | [The PC copies data for the card 1.7 to 1.9 times as fast](#1-windows). Shows only where PCIe is faster than the old copy | no |
 | **Windows** | [The card reads and writes a program's own memory](#1-windows), without the copy, with tt-wind 100.4.11.0 and an IOMMU. For memory that is transferred many times; off unless you ask for it | Linux has it |
-| **Driver** | [Task Manager shows load and memory of the card](#1-windows), through tt-wind | no |
+| **Driver** | [Task Manager shows the load of the card](#1-windows), through tt-wind | no |
 | **Firmware 19.18** | [The right ports of the memory chips](#2-memory-ports-of-newer-firmware): now Tenstorrent's | yes |
 | **TT-NN** | [Faster matrix products](#3-matrix-products-in-steps): configurations chosen by their estimated time, results that leave while the next inputs arrive, activations in the same program: over 21 shapes the median is 1.16 times as fast in BF16 and 1.15 times in BFP8, the best 2.0 times, with smaller errors in BF16 | yes |
 | **TT-NN** | [`ttnn.precise`](#4-products-in-fp32-and-fp64): products in FP32 and FP64 about as exact as those of a processor, and more exact ones in FP16 | yes, but tt-winblas is for Windows |
@@ -54,7 +54,7 @@ All times below were measured on one Blackhole p150a (firmware 19.18, 120 cores,
 
 **Threads at the end.** The debug servers are stopped while the process ends. In a DLL Windows has ended all other threads by then, and `std::async`, which needs some, fails: programs that had done everything right ended with 0xC000000D. Now the handle of the thread is waited for.
 
-**Load and memory in Task Manager.** Programs give out the memory of the card and start its cores without the driver, so only they know how busy it is. One dispatch core counts that time anyway. A thread reads the counter twice a second and sends the share, with the allocated memory, to the driver. It only reads, and it ends by itself with drivers that are too old.
+**Load in Task Manager.** Programs give out the memory of the card and start its cores without the driver, so only they know how busy it is. One dispatch core counts that time anyway. A thread reads the counter twice a second and sends the share to the driver. It only reads, and it ends by itself with drivers that are too old. The memory in use reads 0 in this version: TT-Metal no longer counts it by default, because counting made some programs much slower ([#67337](https://github.com/tenstorrent/tt-metal/pull/67337)).
 
 *Described*: the same through a shared memory instead of the driver; load for each core, each data link or each program; warnings when the clock is lowered; a time after which a waiting program looks at the device that depends on how long the last programs took.
 
