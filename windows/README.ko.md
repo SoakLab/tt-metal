@@ -116,7 +116,7 @@ windows\build_metal.cmd 8 metal_example_add_2_integers_in_compute
 ```bat
 py -3.13 -m venv C:\tt\venv
 C:\tt\venv\Scripts\activate
-pip install --find-links C:\tt\wheels ttnn==0.86.0.dev20261228+windows2
+pip install --find-links C:\tt\wheels ttnn==0.86.0.dev20261228+windows3
 
 set PYTHONUTF8=1
 set TT_METAL_CACHE=C:\tt\cache
@@ -205,7 +205,7 @@ tt-exalens는 이 잠금을 보지 않습니다. 잠금 없이 시험을 돌리�
 계산(AdamW, SGD)이 모두 카드에서 돕니다. 파이썬 꾸러미 이름은 `ttml`입니다. TT-NN을 깐 환경에 같은 폴더에서 설치합니다.
 
 ```bat
-pip install --find-links C:\tt\wheels ttml==0.86.0.dev20261228+windows2
+pip install --find-links C:\tt\wheels ttml==0.86.0.dev20261228+windows3
 python ttml_hello.py
 ```
 
@@ -224,14 +224,15 @@ Llama, Qwen3, DeepSeek)과 학습 도구는 라이브러리가 더 필요합니�
 ## 시험한 것
 
 PC 한 대, p150a 한 장에서 이 판(0.86)으로 확인했습니다(펌웨어 19.18, 코어 120개 가운데 계산에 110개, tt-wind 100.4.8.0과
-마지막 빌드에는 100.4.11.0, PCIe Gen4 x4, 윈도우 11). "12월 29일"이라고 적은 줄은 그날의 빌드로 돌린 것입니다. 그 뒤에 행렬 곱,
-BFP4로 받는 결과, PC 메모리 안의 복사를 바꿨고, 관련된 시험은 다시 돌렸습니다.
+windows2부터는 100.4.11.0, PCIe Gen4 x4, 윈도우 11). "12월 29일"이라고 적은 줄은 그날의 빌드로 돌린 것입니다. 그 뒤에 행렬 곱,
+BFP4로 받는 결과, PC 메모리 안의 복사를 바꿨고, 관련된 시험은 다시 돌렸습니다. windows2에서 windows3으로는 어텐션만 바뀌었습니다.
 
 | 부분 | 돌려 본 것 | 결과 |
 |---|---|---|
-| TT-NN, 마지막 빌드 | 행렬 곱 시험 파일 25개(대부분 Tenstorrent의 것) | 2,457개 통과, 10개 실패([아래](#안-되는-것)), 원본이 예상한 대로 2개 실패, 531개 건너뜀 |
-| TT-NN, 마지막 빌드 | [이번에 바로잡은 것](changes.ko.md#12-tt-nn에서-바로잡은-것) 둘레의 시험 파일 11개: 뒤집은 타일, `untilize`, `reshape`, `repeat`, `embedding`, 한 토큰씩 계산하는 어텐션, 나눠 담은 텐서 | 2,857개 통과, 6개 실패([아래](#안-되는-것)), 원본이 예상한 대로 8개 실패, 21개 건너뜀 |
-| TT-NN, 마지막 빌드 | BFP4로 받는 결과를 반올림하는 시험 105개 | 모두 통과 |
+| TT-NN, windows3 | 어텐션 시험 파일 18개(하나만 빼고 Tenstorrent의 것) | 380개 통과, 12개 건너뜀 |
+| TT-NN, windows2 | 행렬 곱 시험 파일 25개(대부분 Tenstorrent의 것) | 2,457개 통과, 10개 실패([아래](#안-되는-것)), 원본이 예상한 대로 2개 실패, 531개 건너뜀 |
+| TT-NN, windows2 | [이번에 바로잡은 것](changes.ko.md#12-tt-nn에서-바로잡은-것) 둘레의 시험 파일 11개: 뒤집은 타일, `untilize`, `reshape`, `repeat`, `embedding`, 한 토큰씩 계산하는 어텐션, 나눠 담은 텐서 | 2,857개 통과, 6개 실패([아래](#안-되는-것)), 원본이 예상한 대로 8개 실패, 21개 건너뜀 |
+| TT-NN, windows2 | BFP4로 받는 결과를 반올림하는 시험 105개 | 모두 통과 |
 | TT-NN, 12월 29일 | Tenstorrent의 시험 파일 106개: 합성곱, 정규화, 행렬 곱, 풀링, 줄이기, 어텐션 | 12,372개 통과, 원본이 "실패하는 것이 맞다"고 표시해 둔 193개 실패, 1,602개 건너뜀. 12개 파일에서 109개 실패, 파일 하나는 없는 꾸러미가 필요함([아래](#안-되는-것)). 옛 판(0.81)도 새로 생긴 시험 두 개를 빼고는 모두 똑같이 틀리고, 15개를 더 틀림 |
 | TT-NN, 12월 29일 | 연산 119개를 PC의 FP64 답과 견주며 옛 판(0.81)과 번갈아 두 번 잼 | 가운데값 1.05배 빠름, 덜 정확해진 것 없음. 원소별 함수 2.3~5.9배, BFP8로 바꾸기 17~20배, FP32 softmax 오차 1.4e-3 → 7.7e-8 |
 | TT-LLK | 시험 1,251개. Blackhole용 시험 함수 750개에서 두 개씩 | 1,141개 통과, 원본이 예상한 대로 1개 실패, 108개 건너뜀, 1개 실패(아래) |

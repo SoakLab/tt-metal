@@ -120,7 +120,7 @@ Put both files into one folder, for example `C:\tt\wheels`:
 ```bat
 py -3.13 -m venv C:\tt\venv
 C:\tt\venv\Scripts\activate
-pip install --find-links C:\tt\wheels ttnn==0.86.0.dev20261228+windows2
+pip install --find-links C:\tt\wheels ttnn==0.86.0.dev20261228+windows3
 
 set PYTHONUTF8=1
 set TT_METAL_CACHE=C:\tt\cache
@@ -210,7 +210,7 @@ It trains models on the card: the forward pass, the gradients and the optimizers
 is called `ttml`. Install it into the environment of TT-NN, from the same folder of wheels:
 
 ```bat
-pip install --find-links C:\tt\wheels ttml==0.86.0.dev20261228+windows2
+pip install --find-links C:\tt\wheels ttml==0.86.0.dev20261228+windows3
 python ttml_hello.py
 ```
 
@@ -228,15 +228,16 @@ This branch also changes TT-Train itself, for Linux as well:
 
 ## What has been tested
 
-On one PC with one p150a (firmware 19.18, 120 cores of which 110 calculate, tt-wind 100.4.8.0 and, for the final build,
+On one PC with one p150a (firmware 19.18, 120 cores of which 110 calculate, tt-wind 100.4.8.0 and, since windows2,
 100.4.11.0, PCIe Gen4 x4, Windows 11), with this version (0.86). The rows marked "29 December" ran with a build of that day.
-After it the matrix products, results in BFP4 and the copies in the memory of the PC changed, and their tests were run again:
+After it the matrix products, results in BFP4 and the copies in the memory of the PC changed, and their tests were run again. From windows2 to windows3 only the attention changed:
 
 | Part | What was run | Result |
 |---|---|---|
-| TT-NN, final build | 25 test files of matrix products, most of them Tenstorrent's | 2,457 passed, 10 failed ([below](#what-does-not-work)), 2 failed as upstream expects, 531 skipped |
-| TT-NN, final build | 11 test files around [the latest corrections](changes.md#12-corrections-in-tt-nn): transposed tiles, `untilize`, `reshape`, `repeat`, `embedding`, attention one token at a time, sharded tensors | 2,857 passed, 6 failed ([below](#what-does-not-work)), 8 failed as upstream expects, 21 skipped |
-| TT-NN, final build | 105 tests of results in BFP4 that are rounded | all passed |
+| TT-NN, windows3 | 18 test files of attention, all but one of them Tenstorrent's | 380 passed, 12 skipped |
+| TT-NN, windows2 | 25 test files of matrix products, most of them Tenstorrent's | 2,457 passed, 10 failed ([below](#what-does-not-work)), 2 failed as upstream expects, 531 skipped |
+| TT-NN, windows2 | 11 test files around [the latest corrections](changes.md#12-corrections-in-tt-nn): transposed tiles, `untilize`, `reshape`, `repeat`, `embedding`, attention one token at a time, sharded tensors | 2,857 passed, 6 failed ([below](#what-does-not-work)), 8 failed as upstream expects, 21 skipped |
+| TT-NN, windows2 | 105 tests of results in BFP4 that are rounded | all passed |
 | TT-NN, 29 December | 106 test files of Tenstorrent: convolutions, normalizations, matrix products, pooling, reductions, attention | 12,372 passed, 193 failed as upstream expects, 1,602 skipped. 109 failed in 12 files, and one file needs a package that is missing ([below](#what-does-not-work)). Version 0.81 fails all of them in the same way, except two cases of a new test, and 15 more |
 | TT-NN, 29 December | 119 operations, each against the PC in FP64, alternated twice with version 0.81 | median 1.05 times as fast, none less exact. Element-wise functions 2.3 to 5.9 times, conversion to BFP8 17 to 20 times, FP32 softmax exact to 7.7e-8 instead of 1.4e-3 |
 | TT-LLK | 1,251 tests: two from each of 750 test functions for Blackhole | 1,141 passed, 1 failed as upstream expects, 108 skipped, 1 failed (below) |

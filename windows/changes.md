@@ -10,7 +10,7 @@ This is the **Windows port** of tt-metal. [The guide](README.md) says how to use
 | 2 | [InputNamePlz](https://github.com/InputNamePlz/tt-metal), 74 commits up to 18 October 2026 (`7c8c884d78`) | most of the port of TT-Metalium to Windows |
 | 3 | **This fork**, since 26 December 2026 | what this page describes. On 29 December 2026 it took Tenstorrent's main again (`75728b6982`); where Tenstorrent has since made the same as this fork, this fork uses Tenstorrent's, and the sections say so |
 
-To see the difference to Tenstorrent's code yourself: `git diff 4122f9e3f5 p150-windows` (589 files).
+To see the difference to Tenstorrent's code yourself: `git diff 4122f9e3f5 p150-windows` (616 files).
 
 ## Overview
 
@@ -27,6 +27,7 @@ To see the difference to Tenstorrent's code yourself: `git diff 4122f9e3f5 p150-
 | **TT-NN** | [`ozaki_matmul` shares its reads and slices](#4-products-in-fp32-and-fp64): Tenstorrent's exact FP32 product, 1.3 to 3 times as fast if all sizes are 1024 or more | yes |
 | **TT-NN** | [Right results for convolutions with much padding or dilation, for `ozaki_slice_weight` after a minimum, `topk` or `sort`, for tensors next to the output of pooling, and for five more cases; rows of 32-bit numbers picked by index](#12-corrections-in-tt-nn) | yes |
 | **TT-NN** | [A program descriptor can be used again](#5-using-a-program-again) for other tensors | yes |
+| **TT-NN** | [Attention over picked blocks on one card](#13-attention-over-blocks-on-one-card), for sequences of up to 218,016 tokens as in long videos; attention in LoFi no longer waits forever | yes |
 | **TT-Train** | [The backward pass of attention reads keys and values once for several rows](#6-attention-that-shares-its-reads) | yes |
 | **TT-Train** | [Attention stays precise over long sequences](#7-attention-that-stays-precise) | yes |
 | **TT-Train** | [Causal masks are recognized](#8-causal-masks), [the loss keeps what it knows](#9-a-loss-that-keeps-what-it-knows), [frozen weights cost nothing](#10-frozen-weights) (now Tenstorrent's) | yes |
@@ -246,6 +247,33 @@ Also *built*: the gradient of the bias of linear layers is summed with TT-NN's r
 
 **Cores without a shard.** *Tenstorrent's correction*, taken from its open change [#71788](https://github.com/tenstorrent/tt-metal/pull/71788). `ttnn.add` and other operations on two tensors waited forever if the first was split by height over fewer cores than its grid has, and the second was one column or one number. The hang was not reproduced here, only the right values afterwards.
 
+**Attention in LoFi.** *Built.* `scaled_dot_product_attention` without a causal mask waited forever with `MathFidelity.LoFi` when the last chunk of K was narrower than the others, for example with 672 tokens and chunks of 512. The core records the instructions of a product once and repeats them. In LoFi they differ for blocks that are wider than high, and the product with V repeated those of the product with K. Now each shape of block has its own recording. Upstream has the report [#61772](https://github.com/tenstorrent/tt-metal/issues/61772) and an open change of its own, [#66552](https://github.com/tenstorrent/tt-metal/pull/66552).
+
+## 13 Attention over blocks, on one card
+
+`ttnn.transformer.sparse_ring_sdpa` is Tenstorrent's attention for long videos. A mask says which blocks of 64 x 64 tokens to compute. Since December 2026 the blocks that are left out can enter as one averaged key and value each; this is Sol-Attn ([arXiv 2607.24027](https://arxiv.org/abs/2607.24027)), and Tenstorrent's code that picks the blocks is in `models/tt_dit/models/transformers/minimax_h3/sol_prepass.py`. The operation was written for a ring of cards that pass K and V on.
+
+*Built*, so that it runs on one Blackhole card:
+
+- **A ring of one.** No fabric is opened and nothing is gathered. K and V are read from the inputs, and the two buffers for the gathered K and V may be as small as one row of tiles.
+- **The plan stays in the memory of the cores.** With one card, the list of the blocks to compute did not fit into its page, and each core copied it onto its stack, which holds 4 KB. With 32,416 tokens the card stopped answering. The page now has room for the whole list, and the cores read it where it lies.
+- **Up to 256 pieces of K** instead of 128. K is streamed in pieces, and a larger piece leaves less room for rows of Q, so that more passes are needed. With 128 pieces, 108,000 tokens needed pieces of 896 rows and 218,016 tokens did not fit at all.
+- **Picking the blocks of long sequences in 4 or 8 parts** (`sol_prepass.py`). Its buffers fit into the memory of the cores up to 92,160 tokens; now a longer sequence is treated as if it lay on several cards. The result is the same bit for bit.
+
+| Tokens | Usual attention: ms | error | Blocks picked: ms | error | All blocks: ms | error |
+|---:|---:|---:|---:|---:|---:|---:|
+| 15,072 | 32 | 2.9% | 14 | 3.4% | 35 | 3.8% |
+| 32,416 | 249 | 4.5% | 52 | 3.4% | 147 | 3.5% |
+| 76,128 | 1,425 | 12.3% | 319 | 3.4% | 932 | 3.4% |
+| 108,000 | 3,051 | 17.2% | 682 | 3.4% | 2,058 | 3.4% |
+| 218,016 | 12,967 | 22.3% | 6,006 | 3.4% | 8,754 | 3.4% |
+
+One attention with 56 heads of 128, on a p150a with 110 cores, firmware 19.18, with K and V in BFP8, Q in BF16 and `MathFidelity.LoFi`. "Usual attention" is `ttnn.transformer.scaled_dot_product_attention`. "Blocks picked" is with the threshold tau = 1.0, which kept 13 to 15% of the blocks of this made-up data that resembles a video, and contains the time for picking them. How much is kept, and how much that changes the result, depends on the video. The error is the relative error against FP64, over the first 1,024 tokens of one head. The usual attention in BF16 with HiFi2 has 0.8 to 2.3%.
+
+With all blocks kept, the operation is also the more exact way to compute long attention in BFP8 with LoFi. With 15,072 tokens the usual attention is as fast and more exact.
+
+*Described*: the same for several cards that each hold a part of the heads; a mask from the step before; blocks of 128 or 256 tokens with averaged keys; pieces of K whose size follows the number of blocks that are kept.
+
 ## All commits
 
 `git log --oneline 7c8c884d78..p150-windows` shows them too, with those of Tenstorrent that came with the merge.
@@ -316,5 +344,9 @@ Also *built*: the gradient of the bias of linear layers is summed with TT-NN's r
 | `c4378c1034` | operations on two tensors with cores that hold no shard (Tenstorrent's #71788) |
 | `d9cbe74b9c` | transposed tiles are part of what tells programs apart (Tenstorrent's #67118) |
 | `6bf3131d2a` | transposed tiles: right values from `untilize` and `reshape`, errors from the rest |
+| `e53ba0690e` | `sparse_ring_sdpa` on one device |
+| `16e60d29e7` | `sparse_ring_sdpa`: the plan stays in the memory of the cores |
+| `6954733e7a` | attention in LoFi: a recording for each shape of block |
+| `1d37118b92` | `sparse_ring_sdpa` on one device: 256 pieces of K, small buffers, blocks of long sequences picked in parts; tests |
 
 The kernels of attention and of the loss, the matrix product and TT-LLK are Tenstorrent's; this fork changed the parts named here. Keeping the running sums of attention instead of all scores is the idea of FlashAttention (T. Dao and others, 2022), which TT-Train already used.
