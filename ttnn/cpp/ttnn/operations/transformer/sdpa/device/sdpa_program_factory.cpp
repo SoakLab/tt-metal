@@ -1734,6 +1734,12 @@ ProgramDescriptor SDPAOperation::SDPAProgramFactory::create_descriptor(
     if (program_config.has_value() && program_config->min_blocked_pack_tiles.has_value()) {
         defines_map["SDPA_MIN_BLOCKED_PACK_TILES"] = std::to_string(*program_config->min_blocked_pack_tiles);
     }
+    // As in the ring joint and sparse ring factories: a LoFi replay image depends on the matmul's shape, so every P.V
+    // setup must record its own. Without it P.V replays the image of Q.K^T, and the core hangs when only one of the two
+    // has ct_dim >= rt_dim (e.g. a last K chunk of 5 tiles).
+    if (math_fidelity == MathFidelity::LoFi) {
+        defines_map["SDPA_COMPUTE_LOFI"] = "1";
+    }
     log_debug(tt::LogOp, "use_zigzag_balancing: {}", use_zigzag_balancing);
 
     KernelDescriptor::Defines defines(defines_map.begin(), defines_map.end());
