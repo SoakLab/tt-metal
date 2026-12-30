@@ -17,6 +17,7 @@
 #include "ttnn/operations/copy/typecast/typecast.hpp"
 #include "ttnn/operations/core/core.hpp"
 #include "ttnn/operations/data_movement/common/common.hpp"
+#include "ttnn/operations/data_movement/common/transposed_tiles.hpp"
 #include "ttnn/operations/data_movement/fill_pad/fill_pad.hpp"
 #include "ttnn/operations/data_movement/reshape_on_device/reshape.hpp"
 #include "ttnn/operations/data_movement/sharded/sharded_to_interleaved/sharded_to_interleaved.hpp"
@@ -896,6 +897,21 @@ ttnn::Tensor reshape_dispatch(
         return ttnn::experimental::view(tensor, logical_shape, padded_shape);
     }
 
+    // A view keeps transposed tiles as they are. Everything below that moves values reads normal tiles only.
+    const bool transposed_tiles = has_transposed_tiles(tensor);
+    const auto reshape_on_normal_tiles = [&] {
+        return reshape_dispatch(
+            on_normal_tiles(tensor, tensor.dtype()),
+            logical_input_shape,
+            padded_input_shape,
+            memory_config,
+            pad_value,
+            reshape_map_mode,
+            sub_core_grid,
+            skip_padding_fill,
+            impl);
+    };
+
     // Views and the tiled reshape kernels address the input's tiles on the default tile grid of its logical
     // shape. Whole padding tiles past it (e.g. from tilize_with_val_padding) shift every later tile off that
     // grid, so such an input is first rebuilt on it. The rebuild costs an untilize and a tilize (plus a typecast
@@ -935,6 +951,9 @@ ttnn::Tensor reshape_dispatch(
         const bool changes_volume = logical_shape.volume() != tensor_shape.volume();
         if (default_output_padding && tensor.padded_shape() != default_padded_shape && !regroups_leading_dims &&
             !changes_volume) {
+            if (transposed_tiles) {
+                return reshape_on_normal_tiles();
+            }
             // tilize_with_val_padding takes neither bfloat4_b nor an 8-bit integer: bfloat4_b goes through bfloat16,
             // and an 8-bit integer through INT32, which holds every value exactly (Quasar's typecast has no UINT32
             // output, so UINT8 does not go through UINT32). A bfloat16 tensor is read as UINT16 (#31406: packing
@@ -1034,6 +1053,9 @@ ttnn::Tensor reshape_dispatch(
     }
 
     if (nd_output || nd_input) {
+        if (transposed_tiles) {
+            return reshape_on_normal_tiles();
+        }
         // A genuinely ND-sharded input is first moved to interleaved so the intermediate reshape's
         // rank-normalizing view accepts it.
         Tensor working = tensor;
@@ -1070,6 +1092,9 @@ ttnn::Tensor reshape_dispatch(
     // reshape programs read tight tiles, so any other reshape first copies the input into tight tiles.
     if ((shape_last_dim != tensor_shape_last_dim || shape_second_last_dim != tensor_shape_second_last_dim) &&
         is_padded_past_next_tile(tensor)) {
+        if (transposed_tiles) {
+            return reshape_on_normal_tiles();
+        }
         // A sharded input's shard spec describes its over-padded tiles, not the tight ones, so it first moves to DRAM
         // interleaved, as an ND-sharded input does above, and its copy and reshape run there. The result then goes
         // where the reshape of a sharded input puts its output: the caller's config, or the input's sharding
@@ -1149,6 +1174,9 @@ ttnn::Tensor reshape_dispatch(
         }
         // This is a completely incorrect test but it is due to issue 15558
         TT_FATAL(false, "Attempting to reshape between two shapes with different volumes");
+    }
+    if (transposed_tiles) {
+        return reshape_on_normal_tiles();
     }
     // Do the reshape in row-major
     if (tensor.layout() == ttnn::ROW_MAJOR_LAYOUT) {

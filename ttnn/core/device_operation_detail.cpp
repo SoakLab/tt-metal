@@ -7,9 +7,11 @@
 #include "ttnn/device_operation_detail.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <numeric>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -297,7 +299,51 @@ std::vector<std::uint32_t> compute_tensor_alias_signature(
     return signature;
 }
 
+// These operations read every tile as a normal one and mark their outputs' tiles as normal, so transposed tiles
+// (`transpose_tile` of Tile, for the weights of matmul) would give wrong values without an error.
+static void validate_no_transposed_tiles(
+    const ttnn::Tensor& tensor, std::string_view operation_name, size_t input_index) {
+    if (tensor.layout() != tt::tt_metal::Layout::TILE) {
+        return;
+    }
+    const auto& tile = tensor.tensor_spec().tile();
+    if (!tile.get_transpose_within_face() && !tile.get_transpose_of_faces()) [[likely]] {
+        return;
+    }
+    static constexpr std::array<std::string_view, 19> reads_normal_tiles = {
+        "BinaryNgDeviceOperation",
+        "CloneOperation",
+        "ConcatDeviceOperation",
+        "CopyDeviceOperation",
+        "InterleavedToShardedDeviceOperation",
+        "LayerNormDeviceOperation",
+        "MoveDeviceOperation",
+        "PadDeviceOperation",
+        "PermuteDeviceOperation",
+        "ReduceDeviceOperation",
+        "RepeatDeviceOperation",
+        "ReshardDeviceOperation",
+        "ShardedToInterleavedDeviceOperation",
+        "SliceDeviceOperation",
+        "SoftmaxDeviceOperation",
+        "SplitDeviceOperation",
+        "TransposeDeviceOperation",
+        "TypecastDeviceOperation",
+        "UnaryDeviceOperation"};
+    const auto name = operation_name.substr(operation_name.find_last_of(": ") + 1);
+    TT_FATAL(
+        std::ranges::find(reads_normal_tiles, name) == reads_normal_tiles.end(),
+        "{}: tensor {} has transposed tiles (ttnn.Tile(..., transpose_tile=True)), which this operation would read as "
+        "normal ones and give wrong values. Convert it first with ttnn.untilize and ttnn.tilize, or create it with "
+        "normal tiles",
+        name,
+        input_index);
+}
+
 void validate_no_per_core_allocation(const ttnn::Tensor& tensor, std::string_view operation_name, size_t input_index) {
+    // Every input of every operation that has not opted in to per-core allocation passes here.
+    validate_no_transposed_tiles(tensor, operation_name, input_index);
+
     // Ask device_local_config().sharding_args, not the MeshBuffer overload of
     // is_per_core_allocation. That overload resolves MeshBuffer::get_reference_buffer(), which
     // TT_THROWs "no local buffer found" when no shard is local -- and this runs before launch()'s

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "ttnn/operations/data_movement/common/common.hpp"
+#include "ttnn/operations/data_movement/common/transposed_tiles.hpp"
 
 #include <algorithm>
 #include <array>
@@ -15,6 +16,10 @@
 #include "ttnn/operations/data_movement/squeeze/squeeze.hpp"
 #include "ttnn/operations/data_movement/reshape_on_device/reshape.hpp"
 #include "ttnn/operations/data_movement/reshape_view/reshape.hpp"
+#include "ttnn/operations/data_movement/transpose/transpose.hpp"
+#include "ttnn/operations/copy/typecast/typecast.hpp"
+#include "ttnn/operations/experimental/reshape/view.hpp"
+#include <tt-metalium/experimental/distributed_tensor/distributed_tensor_apis.hpp>
 
 #include <bit>
 #include <numeric>
@@ -1453,6 +1458,39 @@ void validate_default_tile(const ttnn::Tensor& tensor, std::string_view op_name,
         tensor_label,
         tile_shape[0],
         tile_shape[1]);
+}
+
+bool has_transposed_tiles(const ttnn::Tensor& tensor) {
+    if (tensor.layout() != tt::tt_metal::Layout::TILE) {
+        return false;
+    }
+    const auto& tile = tensor.tensor_spec().tile();
+    return (tile.get_transpose_within_face() || tile.get_transpose_of_faces()) &&
+           tile.get_height() == tt::constants::TILE_HEIGHT && tile.get_width() == tt::constants::TILE_WIDTH;
+}
+
+ttnn::Tensor on_normal_tiles(const ttnn::Tensor& tensor, DataType dtype) {
+    TT_FATAL(
+        !tensor.is_sharded(),
+        "a sharded tensor with transposed tiles (ttnn.Tile(..., transpose_tile=True)) can't be untilized or reshaped; "
+        "create it interleaved instead");
+    // The same pages as a batch of single normal tiles; transposing the last two dims then turns each around.
+    const auto num_tiles = static_cast<uint32_t>(tensor.physical_volume() / tt::constants::TILE_HW);
+    const ttnn::Shape single_tiles({1, num_tiles, tt::constants::TILE_HEIGHT, tt::constants::TILE_WIDTH});
+    const auto& buffer = tensor.device_storage().get_mesh_buffer();
+    auto view = tt::tt_metal::distributed::MeshBuffer::create_view(
+        buffer, buffer.device_local_config(), buffer.device(), buffer.address());
+    const tt::tt_metal::TensorSpec spec(
+        single_tiles,
+        tt::tt_metal::TensorLayout(
+            tensor.dtype(), tt::tt_metal::PageConfig(tt::tt_metal::Layout::TILE), tensor.memory_config()));
+    ttnn::Tensor tiles(ttnn::DeviceStorage(
+        tensor.device_storage(),
+        tt::tt_metal::mesh_tensor_from_buffer_with_topology(std::move(*view), spec, tensor.tensor_topology())));
+    if (dtype != tensor.dtype()) {
+        tiles = ttnn::typecast(tiles, dtype);
+    }
+    return ttnn::experimental::view(ttnn::transpose(tiles, -2, -1), tensor.logical_shape(), tensor.padded_shape());
 }
 
 bool codegen_supported_on_arch(const ttnn::Tensor& input) {

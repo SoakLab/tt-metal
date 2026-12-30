@@ -10,6 +10,7 @@
 #include "ttnn/operation.hpp"
 #include "ttnn/tensor/tensor_ops.hpp"
 #include "ttnn/operations/data_movement/common/common.hpp"
+#include "ttnn/operations/data_movement/common/transposed_tiles.hpp"
 #include "ttnn/operations/data_movement/reshape_view/reshape.hpp"
 #include "ttnn/operations/data_movement/untilize_with_unpadding/device/untilize_with_unpadding_device_operation.hpp"
 
@@ -82,6 +83,15 @@ Tensor untilize_with_unpadding(
     bool use_multicore,
     const std::optional<CoreRangeSet>& sub_core_grids) {
     operations::data_movement::validate_sub_core_grids_not_empty(sub_core_grids);
+    if (operations::data_movement::has_transposed_tiles(input_tensor) && input_tensor.logical_volume() != 0) {
+        return untilize_with_unpadding(
+            operations::data_movement::on_normal_tiles(
+                input_tensor, operations::data_movement::untilize_output_dtype(input_tensor.dtype())),
+            output_tensor_end,
+            memory_config,
+            use_multicore,
+            sub_core_grids);
+    }
     // UInt8 needs 32-bit Dest on WH/BH.
     bool fp32_dest_acc_en = operations::data_movement::requires_32bit_dest(input_tensor.dtype());
 

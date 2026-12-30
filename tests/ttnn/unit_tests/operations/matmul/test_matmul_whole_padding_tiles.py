@@ -142,6 +142,7 @@ def test_matmul_transposed_tile_b_with_whole_padding_tiles(device, b_logical_sha
     expected = ttnn.to_torch(
         ttnn.matmul(a, ttnn.from_torch(torch_b, layout=ttnn.TILE_LAYOUT, device=device, tile=transposed))
     )
+    device.clear_program_cache()  # a program kept from the product above must not decide the result below
     assert_equal(expected, ttnn.to_torch(ttnn.matmul(a, b)))
 
 

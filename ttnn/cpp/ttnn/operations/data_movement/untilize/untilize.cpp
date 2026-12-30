@@ -11,6 +11,7 @@
 #include "ttnn/operation.hpp"
 #include "ttnn/tensor/tensor_ops.hpp"
 #include "ttnn/operations/data_movement/common/common.hpp"
+#include "ttnn/operations/data_movement/common/transposed_tiles.hpp"
 #include "ttnn/operations/data_movement/reshape_view/reshape.hpp"
 #include "ttnn/operations/data_movement/untilize_with_unpadding/untilize_with_unpadding.hpp"
 
@@ -55,6 +56,14 @@ ttnn::Tensor untilize_native(
     bool use_multicore,
     const std::optional<CoreRangeSet>& sub_core_grids,
     bool runtime_rows = false) {
+    if (has_transposed_tiles(input_tensor) && input_tensor.logical_volume() != 0) {
+        return untilize_native(
+            on_normal_tiles(input_tensor, untilize_output_dtype(input_tensor.dtype())),
+            memory_config,
+            use_multicore,
+            sub_core_grids,
+            runtime_rows);
+    }
     // If the input tensor is not sharded, and logical shape != padded shape, then unpad the input tensor.
     // conv op_slicing logic requires the padding information to be present in the input tensor.
     if (!input_tensor.is_sharded() && input_tensor.logical_shape() != input_tensor.padded_shape()) {
