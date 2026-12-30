@@ -201,6 +201,9 @@ RingWritePlan build_ring_write_plan(
     const ttnn::MeshCoordinate& coord) {
     RingWritePlan plan;
     const auto& ag = args.all_gather_operation_attributes;
+    if (args.ring_size == 1) {
+        return plan;  // one device: its shard is the whole sequence, nothing arrives
+    }
     plan.transport_rank =
         ttnn::ccl::get_linearized_index_from_physical_coord(tensor_args.input_q, coord, ag.cluster_axis);
     plan.forward_coord = ttnn::ccl::get_physical_neighbor_from_physical_coord(
@@ -2069,37 +2072,40 @@ tt::tt_metal::ProgramDescriptor build_sparse_ring_sdpa_program_descriptor(
         ring_balance.q_page_bytes = q_buf->page_size();
         ring_balance.out_page_bytes = out_buf->page_size();
     }
-    // Append the all-gather portion to `desc`. Buffer addresses are auto-patched on cache hits.
-    ring_attention_all_gather_async_multi_core_with_workers_helper(
-        desc,
-        all_gather_input_tensors,
-        coord,
-        forward_coord,
-        backward_coord,
-        all_gather_output_tensors,
-        args.all_gather_operation_attributes.dim,
-        args.all_gather_operation_attributes.num_links,
-        args.all_gather_operation_attributes.ring_size,
-        transport_rank,
-        args.all_gather_operation_attributes.topology,
-        args.all_gather_operation_attributes.semaphore,
-        args.all_gather_operation_attributes.sub_device_id,
-        all_gather_fused_op_signaler,
-        args.ccl_core_grid_offset,
-        args.all_gather_operation_attributes.core_allocation_strategy,
-        /*input_batch_slice_idx=*/std::nullopt,
-        /*gather_valid_Ht=*/std::nullopt,
-        /*slot_id=*/std::nullopt,
-        /*kv_actual_isl=*/std::nullopt,
-        /*chunk_local_tiles=*/tensor_args.input_q.padded_shape()[2] / tt::constants::TILE_HEIGHT,
-        /*kv_cache_num_layers=*/1,
-        /*kv_cache_layer_idx=*/0,
-        // Share the split-forwarding decision derived above so the all-gather only splits when this
-        // consumer implements the second-half wait.
-        sdpa_fused_op_signaler->split_forwarding_enabled,
-        /*partial_readiness_enabled=*/false,
-        rank_mapping,
-        balancing.remote ? &ring_balance : nullptr);
+    // Append the all-gather portion to `desc`. Buffer addresses are auto-patched on cache hits. One device gathers
+    // nothing (the reader takes its own shard from input_k / input_v), so it needs no fabric.
+    if (args.ring_size > 1) {
+        ring_attention_all_gather_async_multi_core_with_workers_helper(
+            desc,
+            all_gather_input_tensors,
+            coord,
+            forward_coord,
+            backward_coord,
+            all_gather_output_tensors,
+            args.all_gather_operation_attributes.dim,
+            args.all_gather_operation_attributes.num_links,
+            args.all_gather_operation_attributes.ring_size,
+            transport_rank,
+            args.all_gather_operation_attributes.topology,
+            args.all_gather_operation_attributes.semaphore,
+            args.all_gather_operation_attributes.sub_device_id,
+            all_gather_fused_op_signaler,
+            args.ccl_core_grid_offset,
+            args.all_gather_operation_attributes.core_allocation_strategy,
+            /*input_batch_slice_idx=*/std::nullopt,
+            /*gather_valid_Ht=*/std::nullopt,
+            /*slot_id=*/std::nullopt,
+            /*kv_actual_isl=*/std::nullopt,
+            /*chunk_local_tiles=*/tensor_args.input_q.padded_shape()[2] / tt::constants::TILE_HEIGHT,
+            /*kv_cache_num_layers=*/1,
+            /*kv_cache_layer_idx=*/0,
+            // Share the split-forwarding decision derived above so the all-gather only splits when this
+            // consumer implements the second-half wait.
+            sdpa_fused_op_signaler->split_forwarding_enabled,
+            /*partial_readiness_enabled=*/false,
+            rank_mapping,
+            balancing.remote ? &ring_balance : nullptr);
+    }
 
     // The balance kernel, after the gather's kernels (they supply the writers' flag).
     if (balance) {
@@ -2172,7 +2178,9 @@ tt::tt_metal::ProgramDescriptor build_sparse_ring_sdpa_program_descriptor(
             balance_args.push_back(static_cast<uint32_t>(w.y));
         }
         balance_kernel.emplace_runtime_args(balancing.core, balance_args);
-        TT_FATAL(desc.kernels.size() == kBalanceKernelIndex, "SparseRingSDPA: the balance kernel is not at its index");
+        TT_FATAL(
+            args.ring_size == 1 || desc.kernels.size() == kBalanceKernelIndex,
+            "SparseRingSDPA: the balance kernel is not at its index");
         desc.kernels.push_back(std::move(balance_kernel));
     }
 
@@ -2445,6 +2453,9 @@ void SparseRingSDPAMeshWorkloadFactory::override_runtime_arguments(
     const SparseRingSDPAInputs& tensor_args,
     SparseRingSDPAResult& output_tensors) {
     descriptor_adapter_t::apply_descriptor(cached_workload, args, tensor_args, output_tensors);
+    if (args.ring_size == 1) {
+        return;  // no all-gather kernels to patch
+    }
 
     // The fused all-gather's GlobalSemaphore addresses are excluded from the program hash and baked into the
     // all-gather reader/writer runtime args at creation, so re-apply them on every cache hit (the standalone

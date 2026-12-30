@@ -133,6 +133,7 @@ void validate_all_gather_on_program_cache_miss(
 // With logical_n_tensor the per-device rows are a runtime quantity (dynamic_local_n): the feature set that serves, and
 // what the rows bound. Runs on every cache hit too: the hash leaves the rows out.
 void validate_dynamic_local_n(const SparseRingSDPAParams& args, const SparseRingSDPAInputs& tensor_args) {
+    TT_FATAL(args.ring_size > 1, "SparseRingSDPA: logical_n_tensor needs more than one device on the ring");
     const auto& q = tensor_args.input_q;
     const auto& k = tensor_args.input_k;
     const auto& v = tensor_args.input_v;

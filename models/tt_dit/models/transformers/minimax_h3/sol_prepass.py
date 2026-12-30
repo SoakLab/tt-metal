@@ -231,7 +231,8 @@ def build_route_constants(
     # row 0, accumulated over t. Each gather tile holds 4 shards, so S must fill those tiles (a partial tile's unread
     # rows are stale: 0 * NaN = NaN). The exchange itself runs only for 4 or 8 shards. 32 shards (a 4x32 mesh) are a
     # full 8 tiles, but that mesh uses the all-shard layout instead; this selector is uploaded and not read there.
-    assert S in (4, 8, 32), S
+    # One device (S = 1) runs the (head, Q-block tile) layout too.
+    assert S in (1, 4, 8, 32), S
     shsel = torch.zeros(1, 1, 8 * TILE, TILE)
     for n in range(8):
         for q in range(min(4, S)):
@@ -582,7 +583,7 @@ class SolPrepass(Module):
         Wormhole's 72 cores) the units are (head, Q-block tile), which read every shard's pooled K."""
         grid_x, grid_y, _ = core_grid(self.mesh_device)
         num_shards = self.geo.shards
-        fits = num_shards <= 8 and num_heads * num_shards <= grid_x * grid_y
+        fits = 1 < num_shards <= 8 and num_heads * num_shards <= grid_x * grid_y
         if self.route_unit == "head_shard":
             assert fits, (num_shards, num_heads, grid_x * grid_y)
         return int(fits and self.route_unit != "head_q_tile")
@@ -658,7 +659,10 @@ class SolPrepass(Module):
 
         One worker per link direction (more workers go through a mux core that serialises them) and no ring-wide
         barrier semaphore before the gather (measured 2026-10-28: 130 -> 72 us per gather at 5 s).
+        One device holds every block already: its tensor is returned as it is.
         """
+        if self.geo.shards == 1:
+            return t
         ccl = self.ccl_manager
         if self._ag_sems is None:
             self._ag_sems = [
@@ -685,14 +689,16 @@ class SolPrepass(Module):
     ) -> dict:
         assert abs(scale - self._state["scale"]) < 1e-12, "scale is baked into the prepared constants"
         geo = self.geo
-        q_bar, kc_local, vc_local = self._run_pool(q, k, v)
+        # One device returns the pool outputs themselves (_gather copies nothing), so they are fresh every call.
+        single = geo.shards == 1
+        q_bar, kc_local, vc_local = self._run_pool(q, k, v, persistent=not single)
         out_dtype = k.dtype if self.pooled_dtype is None else self.pooled_dtype
         cast = out_dtype != ttnn.bfloat16
         kc = self._gather(kc_local)  # bf16: the route program scores against it
         if cast:  # V is only returned: cast the local shard, so the gather moves the smaller tiles
             vc_local_cast = ttnn.typecast(vc_local, out_dtype)
             vc = self._gather(vc_local_cast)
-            ttnn.deallocate(vc_local_cast)
+            ttnn.deallocate(vc_local if single else vc_local_cast)
         else:
             vc = self._gather(vc_local)
         # deallocate() defaults to force=True, so a caller freeing the returned mask also releases
@@ -712,6 +718,8 @@ class SolPrepass(Module):
                 self._held_mask = mask
                 self._reuse_left = self.mask_reuse - 1
         self.last_mask_reused = reuse
+        if single:
+            ttnn.deallocate(q_bar)
         if report_density:
             host = ttnn.to_torch(
                 mask,
