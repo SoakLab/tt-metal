@@ -107,8 +107,8 @@ void apply_statistics_inplace(const uint32_t cb_attention_weights, const uint32_
 // The forward pass writes the lse to every column of its tile, and cb_intermediates is unpacked to DST
 // (UnpackToDestFp32), so a plain copy reads it exactly (https://github.com/tenstorrent/tt-metal/issues/70398).
 // Broadcast through SrcB, which holds 19 bits, the lse lost up to 2^-10 of its value, always towards zero, and every
-// P came out too large by about lse * 2^-11: dQ, dK and dV by 1.4% at 4096 tokens and 3.8% at 9216 (Blackhole p150a,
-// against FP64). The copy goes through SrcA's unpacker; its format is that of cb_srca again after the call.
+// P came out too large by about lse * 2^-11, and with it dQ, dK and dV: by 0.4% at 4096 and 9216 tokens (Blackhole
+// p150a, against FP64). The copy goes through SrcA's unpacker; its format is that of cb_srca again after the call.
 void apply_softmax_statistics_on_dst(const uint32_t scores_reg, const uint32_t cb_intermediates, const uint32_t cb_srca) {
     const uint32_t lse_reg = scores_reg + 1U;
 
